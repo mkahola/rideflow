@@ -1,0 +1,31 @@
+{
+  "id": "./rideflow.html",
+  "name": "RIDEFLOW — Motorcycle Navigation",
+  "short_name": "RIDEFLOW",
+  "description": "Motorcycle route planning and turn-by-turn navigation.",
+  "start_url": "./rideflow.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "background_color": "#0D1726",
+  "theme_color": "#0D1726",
+  "icons": [
+    {
+      "src": "./assets/rideflow-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/rideflow-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/rideflow-icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
