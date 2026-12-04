@@ -83,7 +83,10 @@ const REROUTE_AFTER_FIXES = 5;
 const REROUTE_COOLDOWN_MS = 20000;
 const ARRIVAL_M = 30;
 const SIM_SPEED_KMH = 30; // route simulator speed
-const NAV_MIN_ZOOM = 15; // default navigation zoom (was 16)
+const NAV_MIN_ZOOM = 17; // default navigation zoom (was 15)
+// Zoom change while approaching a turn: 0 = keep the zoom steady,
+// -1 = zoom out one level, +1 = zoom in one level.
+const TURN_ZOOM_DELTA = 0;
 const RIDER_SCREEN_Y = 0.75; // rider triangle sits 1/4 above the bottom edge
 // While navigating, anything that would rebuild the route (and therefore end
 // navigation) is blocked, so a stray tap on a bumpy road can't cancel guidance.
@@ -120,6 +123,22 @@ let tiles = L.tileLayer(tileUrl, {
   updateWhenIdle: false,
   keepBuffer: 4,
 }).addTo(map);
+// While navigating the map element is larger than the screen (see css/app.css)
+// so rotating it never exposes blank corners. The part the rider can see is the
+// .mapwrap box, centred on the map: all camera maths use this size, not the
+// oversized map size.
+function visibleMapSize() {
+  const wrap = $("#map")?.parentElement;
+  const x = wrap?.clientWidth,
+    y = wrap?.clientHeight;
+  return x && y ? { x, y } : map.getSize();
+}
+function syncMapViewportVars() {
+  const el = $("#map");
+  const v = visibleMapSize();
+  el?.style?.setProperty?.("--vis-w", v.x + "px");
+  el?.style?.setProperty?.("--vis-h", v.y + "px");
+}
 let mapResizeFrame = 0,
   lastMapWidth = 0,
   lastMapHeight = 0;
@@ -127,6 +146,7 @@ function scheduleMapResize({ force = false } = {}) {
   if (mapResizeFrame) cancelAnimationFrame(mapResizeFrame);
   mapResizeFrame = requestAnimationFrame(() => {
     mapResizeFrame = 0;
+    syncMapViewportVars();
     const el = $("#map");
     const w = el?.clientWidth || 0,
       h = el?.clientHeight || 0;
@@ -145,8 +165,11 @@ function scheduleMapResize({ force = false } = {}) {
 if ("ResizeObserver" in window) {
   const mapResizeObserver = new ResizeObserver(() => scheduleMapResize());
   mapResizeObserver.observe($("#map"));
+  if ($("#map").parentElement)
+    mapResizeObserver.observe($("#map").parentElement);
 }
 window.addEventListener("resize", () => scheduleMapResize(), { passive: true });
+syncMapViewportVars();
 window.addEventListener(
   "orientationchange",
   () => setTimeout(() => scheduleMapResize({ force: true }), 250),
@@ -1101,8 +1124,14 @@ function speak(text) {
     const langPrefix = locale.slice(0, 2).toLowerCase();
     const voices = speechSynthesis.getVoices() || [];
     const match =
-      voices.find((v) => String(v.lang || "").toLowerCase() === locale.toLowerCase()) ||
-      voices.find((v) => String(v.lang || "").toLowerCase().startsWith(langPrefix));
+      voices.find(
+        (v) => String(v.lang || "").toLowerCase() === locale.toLowerCase(),
+      ) ||
+      voices.find((v) =>
+        String(v.lang || "")
+          .toLowerCase()
+          .startsWith(langPrefix),
+      );
     if (match) u.voice = match;
   }
   u.rate = 1.02;
@@ -1130,7 +1159,13 @@ function startNavigationMode({ simulate = false } = {}) {
   $("#navigateBtn").textContent = simulate
     ? "Simulation running"
     : "Navigation active";
-  speak(navPrompt("navStarted", promptLang, turnInstruction(navSteps[0], promptLang)));
+  speak(
+    navPrompt(
+      "navStarted",
+      promptLang,
+      turnInstruction(navSteps[0], promptLang),
+    ),
+  );
   if (simulate) {
     simulationActive = true;
     $("#simulateBtn").textContent = "Stop simulation";
@@ -1289,7 +1324,13 @@ document.addEventListener("visibilitychange", () => {
   if ((navActive || navStarting) && document.visibilityState === "visible")
     requestScreenWakeLock();
 });
-function updatePositionMarker(lat, lon, heading, speed, { rotateMap = true } = {}) {
+function updatePositionMarker(
+  lat,
+  lon,
+  heading,
+  speed,
+  { rotateMap = true } = {},
+) {
   const speedKmh = Number(speed);
   $("#currentSpeed").textContent =
     Number.isFinite(speedKmh) && speedKmh >= 0
@@ -1360,11 +1401,16 @@ function updatePositionMarker(lat, lon, heading, speed, { rotateMap = true } = {
       window.lastMapHeading = nextHeading;
       bearingChanged = true;
       if (rotateMap) {
-        if (map._panAnim?._inProgress || map._animatingZoom || map._flyToFrame) {
+        if (
+          map._panAnim?._inProgress ||
+          map._animatingZoom ||
+          map._flyToFrame
+        ) {
           if (typeof map.stop === "function") map.stop();
         }
         if (typeof map.setBearing === "function") map.setBearing(-nextHeading);
-        else if (typeof map.setHeading === "function") map.setHeading(nextHeading);
+        else if (typeof map.setHeading === "function")
+          map.setHeading(nextHeading);
       }
     }
   }
@@ -1376,7 +1422,8 @@ function updatePositionMarker(lat, lon, heading, speed, { rotateMap = true } = {
       const mapBearing =
         typeof map.getBearing === "function" ? map.getBearing() : 0;
       const arrowRotation =
-        (direction + (Number.isFinite(mapBearing) ? mapBearing : 0) + 360) % 360;
+        (direction + (Number.isFinite(mapBearing) ? mapBearing : 0) + 360) %
+        360;
       arrowEl.style.transform = `rotate(${arrowRotation}deg)`;
     }
   }
@@ -1493,9 +1540,9 @@ function onNavPosition(pos) {
   else navZoomedStep = -1;
   const targetZoom =
       navZoomedStep === turnIndex && turnStep
-        ? Math.min(navBaseZoom + 2, 19)
+        ? Math.min(Math.max(navBaseZoom + TURN_ZOOM_DELTA, 1), 19)
         : navBaseZoom,
-    mapSize = map.getSize(),
+    mapSize = visibleMapSize(),
     targetY = Math.min(mapSize.y * RIDER_SCREEN_Y, mapSize.y - 18),
     metersPerPixel =
       (156543.03392 * Math.cos((markerCoordinate[1] * Math.PI) / 180)) /
@@ -1520,7 +1567,8 @@ function onNavPosition(pos) {
       map.setView(cameraTarget, targetZoom, { animate: false });
       if (bearingChanged) {
         if (typeof map.setBearing === "function") map.setBearing(-nextHeading);
-        else if (typeof map.setHeading === "function") map.setHeading(nextHeading);
+        else if (typeof map.setHeading === "function")
+          map.setHeading(nextHeading);
       }
       if (typeof map._commitRotatePan === "function") {
         map._commitRotatePan();

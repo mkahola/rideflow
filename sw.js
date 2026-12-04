@@ -1,7 +1,7 @@
 // RIDEFLOW service worker: offline app shell + a capped map-tile cache.
 // Routing and place search always go to the network (never cached).
 // Bump VERSION whenever a shell file changes so clients pick up the update.
-const VERSION = "v3";
+const VERSION = "v4";
 const SHELL_CACHE = `rideflow-shell-${VERSION}`;
 const TILE_CACHE = "rideflow-tiles";
 const TILE_HOST = "tile.openstreetmap.de";

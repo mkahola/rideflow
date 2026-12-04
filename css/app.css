@@ -1064,3 +1064,39 @@ body.navigation-active .maplabel {
   width: 16px;
   height: 16px;
 }
+
+/* Blank edges while the map rotates with the rider's heading.
+   Leaflet only loads tiles for the map element, so a rotated screen-sized map
+   shows empty corners. While navigating, the map element is made a square
+   as wide as the screen diagonal (enough to cover any rotation), centred and
+   clipped by .mapwrap. 142vmax is the fallback for browsers without CSS
+   hypot(); it is always at least the diagonal. The zoom/attribution controls
+   are re-anchored to the visible screen (--vis-w/--vis-h are set from JS). */
+.mapwrap {
+  overflow: hidden;
+}
+body.navigation-active {
+  --mapd: 142vmax;
+}
+@supports (width: hypot(1px, 1px)) {
+  body.navigation-active {
+    --mapd: hypot(100vw, 100vh);
+  }
+}
+body.navigation-active #map {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--mapd);
+  height: var(--mapd);
+  margin: calc(var(--mapd) / -2) 0 0 calc(var(--mapd) / -2);
+}
+body.navigation-active .leaflet-control-container {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--vis-w, 100%);
+  height: var(--vis-h, 100%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}

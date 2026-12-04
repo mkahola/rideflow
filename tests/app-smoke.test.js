@@ -285,6 +285,10 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   fix(24.0225); // ~139 m
   fix(24.0238); // ~67 m
   fix(24.0246); // ~30 m
+  // Default navigation zoom is 17 and approaching a turn does not change it.
+  const zooms = mapCalls.setView.map((c) => c.z);
+  assert.ok(zooms.length > 0, "camera updated");
+  assert.ok(zooms.every((z) => z === 17), `zoom stays at 17, got ${[...new Set(zooms)]}`);
   assert.ok(spoken.includes("In 200 meters, Turn right onto Main"), spoken.join(" | "));
   assert.ok(spoken.includes("In 100 meters, Turn right onto Main"));
   assert.ok(spoken.includes("In 50 meters, Turn right onto Main"));

@@ -59,3 +59,8 @@ Place search is currently restricted to Finland (`boundary.country=FI`,
 - Heading-up map rotation depends on the `leaflet-rotate` plugin exposing
   `map.setHeading`; if it does not, the map simply stays north-up.
 - Bump `VERSION` in `sw.js` whenever a cached shell file changes.
+- While navigating, the map element is made larger than the screen (see the
+  end of `css/app.css`) so rotating it with your heading never shows blank
+  corners; the camera maths in `js/app.js` use the visible screen size
+  (`visibleMapSize()`). Default navigation zoom is `NAV_MIN_ZOOM` and the zoom
+  change near turns is `TURN_ZOOM_DELTA` (0 = none).
