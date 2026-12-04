@@ -80,6 +80,8 @@ const REROUTE_AFTER_FIXES = 5;
 const REROUTE_COOLDOWN_MS = 20000;
 const ARRIVAL_M = 30;
 const SIM_SPEED_KMH = 30; // route simulator speed
+const NAV_MIN_ZOOM = 15; // default navigation zoom (was 16)
+const RIDER_SCREEN_Y = 0.75; // rider triangle sits 1/4 above the bottom edge
 // While navigating, anything that would rebuild the route (and therefore end
 // navigation) is blocked, so a stray tap on a bumpy road can't cancel guidance.
 function editingLocked() {
@@ -1066,7 +1068,7 @@ function startNavigationMode({ simulate = false } = {}) {
   navActive = true;
   document.body.classList.add("navigation-active");
   requestScreenWakeLock();
-  navBaseZoom = Math.min(Math.max(map.getZoom(), 15) + 1, 19);
+  navBaseZoom = Math.min(Math.max(map.getZoom(), NAV_MIN_ZOOM), 19);
   navProgrammaticZoom = null;
   window.lastFix = null;
   window.lastMapHeading = null;
@@ -1420,9 +1422,7 @@ function onNavPosition(pos) {
         ? Math.min(navBaseZoom + 2, 19)
         : navBaseZoom,
     mapSize = map.getSize(),
-    bannerRect = $("#navBanner").getBoundingClientRect(),
-    safeTop = Math.max(24, Math.min(mapSize.y * 0.35, bannerRect.bottom + 16)),
-    targetY = safeTop + (mapSize.y - safeTop - 18) / 3,
+    targetY = Math.min(mapSize.y * RIDER_SCREEN_Y, mapSize.y - 18),
     metersPerPixel =
       (156543.03392 * Math.cos((markerCoordinate[1] * Math.PI) / 180)) /
       Math.pow(2, targetZoom),
