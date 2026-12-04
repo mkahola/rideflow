@@ -79,6 +79,7 @@ let stops = [
 const REROUTE_AFTER_FIXES = 5;
 const REROUTE_COOLDOWN_MS = 20000;
 const ARRIVAL_M = 30;
+const SIM_SPEED_KMH = 30; // route simulator speed
 // While navigating, anything that would rebuild the route (and therefore end
 // navigation) is blocked, so a stray tap on a bumpy road can't cancel guidance.
 function editingLocked() {
@@ -1072,7 +1073,7 @@ function startNavigationMode({ simulate = false } = {}) {
   const coords = prepareNavProgress();
   $("#navBanner").hidden = false;
   $("#mapstatus").textContent = simulate
-    ? "· SIMULATING AT 60 KM/H"
+    ? `· SIMULATING AT ${SIM_SPEED_KMH} KM/H`
     : "· NAVIGATION ACTIVE";
   $("#navigateBtn").textContent = simulate
     ? "Simulation running"
@@ -1089,7 +1090,7 @@ function startNavigationMode({ simulate = false } = {}) {
         routeLength = routeCumulative[routeCumulative.length - 1] || 0;
       if (simulationLastTime)
         simulationDistance +=
-          Math.max(0, now - simulationLastTime) * (60 / 3600);
+          Math.max(0, now - simulationLastTime) * (SIM_SPEED_KMH / 3600);
       simulationLastTime = now;
       const distance = Math.min(simulationDistance, routeLength);
       let i = 0;
@@ -1113,7 +1114,13 @@ function startNavigationMode({ simulate = false } = {}) {
         longitude = a[0] + (b[0] - a[0]) * fraction,
         heading = bearingDegrees(a, b);
       onNavPosition({
-        coords: { latitude, longitude, heading, speed: 60 / 3.6, accuracy: 4 },
+        coords: {
+          latitude,
+          longitude,
+          heading,
+          speed: SIM_SPEED_KMH / 3.6,
+          accuracy: 4,
+        },
         timestamp: Date.now(),
       });
       if (distance >= routeLength) {
@@ -1551,7 +1558,7 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   simulationActive = false;
   simulationDistance = 0;
   simulationLastTime = 0;
-  $("#simulateBtn").textContent = "▶ Simulate route · 60 km/h";
+  $("#simulateBtn").textContent = `▶ Simulate route · ${SIM_SPEED_KMH} km/h`;
   document.body.classList.remove("navigation-active");
   if (navZoomedStep >= 0 && map.getZoom() !== navBaseZoom)
     map.setZoom(navBaseZoom, { animate: false });
