@@ -1,9 +1,12 @@
 // RIDEFLOW service worker: offline app shell + a capped map-tile cache.
 // Routing and place search always go to the network (never cached).
 // Bump VERSION whenever a shell file changes so clients pick up the update.
-const VERSION = "v4";
+const VERSION = "v5";
 const SHELL_CACHE = `rideflow-shell-${VERSION}`;
-const TILE_CACHE = "rideflow-tiles";
+// New name on purpose: older versions stored tiles as opaque responses, and
+// browsers count every opaque response as several MB against the storage
+// quota. Renaming drops that cache on activation (see below).
+const TILE_CACHE = "rideflow-tiles-v2";
 const TILE_HOST = "tile.openstreetmap.de";
 const TILE_LIMIT = 600;
 
@@ -33,7 +36,9 @@ self.addEventListener("install", (event) => {
       await cache.addAll(SHELL_FILES);
       // Best effort: a CDN hiccup must not block installing the shell.
       await Promise.allSettled(
-        CDN_FILES.map((url) => cache.add(new Request(url, { mode: "no-cors" }))),
+        CDN_FILES.map((url) =>
+          cache.add(new Request(url, { mode: "no-cors" })),
+        ),
       );
       await self.skipWaiting();
     })(),
@@ -58,41 +63,74 @@ async function trimCache(cache, limit) {
 
 const cacheable = (res) => res && (res.ok || res.type === "opaque");
 
-async function networkFirst(request, fallbackUrl) {
+// Writing to the cache is best effort. A failed write (for instance
+// QuotaExceededError) must NEVER fail the response that is being served:
+// Leaflet does not retry a tile that failed, so the map would stay blank there.
+function safePut(event, cache, request, response, then) {
+  const job = cache
+    .put(request, response)
+    .then(then)
+    .catch(() => {});
+  event.waitUntil(job);
+}
+
+async function networkFirst(event, request, fallbackUrl) {
   const cache = await caches.open(SHELL_CACHE);
   try {
     const res = await fetch(request);
-    if (res.ok) cache.put(request, res.clone());
+    if (res.ok) safePut(event, cache, request, res.clone());
     return res;
   } catch (err) {
-    const hit = (await cache.match(request)) || (await cache.match(fallbackUrl));
+    const hit =
+      (await cache.match(request)) || (await cache.match(fallbackUrl));
     if (hit) return hit;
     throw err;
   }
 }
 
-async function staleWhileRevalidate(request) {
+async function staleWhileRevalidate(event, request) {
   const cache = await caches.open(SHELL_CACHE);
   const hit = await cache.match(request);
   const refresh = fetch(request)
     .then((res) => {
-      if (cacheable(res)) cache.put(request, res.clone());
+      if (cacheable(res)) safePut(event, cache, request, res.clone());
       return res;
     })
     .catch(() => hit);
   return hit || refresh;
 }
 
-async function tileStrategy(request) {
+// Tiles are requested by <img> without CORS, which yields opaque responses.
+// Cache storage charges each opaque response a large fixed amount (several MB
+// in Chrome) regardless of its real size, so a few dozen tiles exhaust the
+// quota. So the worker asks for tiles with CORS and caches those small, real
+// responses. If the tile server does not allow CORS, tiles are still served
+// (uncached) from a normal request.
+let tilesCors = true;
+async function tileStrategy(event, request) {
   const cache = await caches.open(TILE_CACHE);
   const hit = await cache.match(request);
   if (hit) return hit;
-  const res = await fetch(request);
-  if (cacheable(res)) {
-    await cache.put(request, res.clone());
-    trimCache(cache, TILE_LIMIT);
+  if (tilesCors) {
+    try {
+      const res = await fetch(request.url, {
+        mode: "cors",
+        credentials: "omit",
+      });
+      if (res.ok)
+        safePut(event, cache, request, res.clone(), () =>
+          trimCache(cache, TILE_LIMIT),
+        );
+      return res;
+    } catch (err) {
+      // Either CORS is refused or the network failed; the plain request tells
+      // them apart. If it works, stop trying CORS until the worker restarts.
+      const res = await fetch(request);
+      tilesCors = false;
+      return res;
+    }
   }
-  return res;
+  return fetch(request);
 }
 
 self.addEventListener("fetch", (event) => {
@@ -101,11 +139,11 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
 
   if (url.hostname === TILE_HOST) {
-    event.respondWith(tileStrategy(request));
+    event.respondWith(tileStrategy(event, request));
   } else if (CDN_HOSTS.includes(url.hostname)) {
-    event.respondWith(staleWhileRevalidate(request));
+    event.respondWith(staleWhileRevalidate(event, request));
   } else if (url.origin === self.location.origin) {
-    event.respondWith(networkFirst(request, "./rideflow.html"));
+    event.respondWith(networkFirst(event, request, "./rideflow.html"));
   }
   // Anything else (the ORS proxy) is left to the network untouched.
 });
