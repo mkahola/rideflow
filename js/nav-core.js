@@ -77,11 +77,32 @@ export const getTurnArrow = (type) => turnArrow(type, "↑");
 export const stepIcon = (type) =>
   Number(type) === 11 ? "➤" : turnArrow(type, "·");
 
-export function turnInstruction(step) {
-  const instruction = (step.instruction || "Continue")
+export function normalizePromptLang(lang) {
+  return lang === "fi" ? "fi" : "en";
+}
+
+export function speechLocale(lang = "en") {
+  return normalizePromptLang(lang) === "fi" ? "fi-FI" : "en-US";
+}
+
+export function turnInstruction(step, lang = "en") {
+  const fi = normalizePromptLang(lang) === "fi";
+  const raw = (step.instruction || (fi ? "Jatka" : "Continue"))
     .trim()
     .replace(/[.!?]+$/, "");
   const road = (step.name || "").trim();
+  const instruction = fi
+    ? raw
+        .replace(/\bSuntaa\b/g, "Suuntaa")
+        .replace(/\bsuntaa\b/g, "suuntaa")
+        .replace(/\bvasemalle\b/g, "vasemmalle")
+        .replace(/\bluoteseen\b/g, "luoteeseen")
+        .replace(/\blounaseen\b/g, "lounaaseen")
+        .replace(/\{way_?name\}/gi, road && road !== "-" ? road : "")
+        .replace(/\s+/g, " ")
+        .replace(/\s+(tielle|kadulle)\s*$/i, "")
+        .trim()
+    : raw;
   if (
     !road ||
     road === "-" ||
@@ -89,6 +110,13 @@ export function turnInstruction(step) {
     instruction.toLowerCase().includes(road.toLowerCase())
   )
     return instruction;
+  if (fi) {
+    if (/\b(tielle|kadulle|tiellä|tietä|reitille)\s*$/i.test(instruction))
+      return instruction + " " + road;
+    if (/\b(tielle|kadulle|tiellä|tietä|reitille)\s+\S/i.test(instruction))
+      return instruction;
+    return instruction + " tielle " + road;
+  }
   if (/\bonto\s*$/i.test(instruction)) return instruction + " " + road;
   if (/\b(on|onto)\s+\S/i.test(instruction)) return instruction;
   return instruction + " onto " + road;
@@ -185,9 +213,87 @@ export function distanceBand(remaining) {
   return "now";
 }
 
-// "200m" -> "In 200 meters"; "now" -> "Now".
-export function bandPhrase(band) {
-  return band === "now" ? "Now" : `In ${parseInt(band, 10)} meters`;
+// "200m" -> "In 200 meters" / "200 metrin päässä"; "now" -> "Now" / "Nyt".
+export function bandPhrase(band, lang = "en") {
+  const fi = normalizePromptLang(lang) === "fi";
+  if (band === "now") return fi ? "Nyt" : "Now";
+  const meters = parseInt(band, 10);
+  return fi ? `${meters} metrin päässä` : `In ${meters} meters`;
+}
+
+export function navPrompt(key, lang = "en", a, b, c) {
+  const fi = normalizePromptLang(lang) === "fi";
+  switch (key) {
+    case "navStarted":
+      return fi ? `Navigointi aloitettu. ${a}` : `Navigation started. ${a}`;
+    case "arrivedBanner":
+      return fi ? "Olet saapunut perille" : "You have arrived";
+    case "arrivedSub":
+      return fi ? "Navigointi päättyy pian" : "Navigation will end shortly";
+    case "arrivedSpeech":
+      return fi
+        ? "Olet saapunut määränpäähäsi."
+        : "You have arrived at your destination.";
+    case "offRouteSpeech":
+      return fi
+        ? "Olet ehkä poissa reitiltä. Palaa korostetulle reitille."
+        : "You may be off route. Follow the highlighted route back.";
+    case "offRouteToast":
+      return fi
+        ? "GPS näyttää että olet poissa reitiltä"
+        : "GPS shows you may be off route";
+    case "backOnRouteSpeech":
+      return fi ? "Takaisin reitillä." : "Back on route.";
+    case "rerouteToast":
+      return fi
+        ? "Poissa reitiltä · etsitään uutta reittiä"
+        : "Off route · finding a new route";
+    case "rerouteSpeech":
+      return fi ? "Lasketaan uutta reittiä." : "Rerouting.";
+    case "newRouteSpeech":
+      return fi ? "Uusi reitti löydetty." : "New route found.";
+    case "newRouteToast":
+      return fi ? "Uusi reitti valmis" : "New route ready";
+    case "continueRoute":
+      return fi ? "Jatka reittiä pitkin" : "Continue along the route";
+    case "distanceToTurn":
+      return a > 1000
+        ? fi
+          ? `${(a / 1000).toFixed(1)} km seuraavaan käännökseen`
+          : `${(a / 1000).toFixed(1)} km to next turn`
+        : fi
+          ? `${Math.round(a)} m seuraavaan käännökseen`
+          : `${Math.round(a)} m to next turn`;
+    case "noMoreTurns":
+      return fi ? "Ei enää käännöksiä" : "No more turns";
+    case "offRouteBanner": {
+      const dist = Math.round(a);
+      if (fi) {
+        return (
+          `Poissa reitiltä · ${dist} m reitistä` +
+          (c ? ` · ${Math.round(b)} m seuraavaan käännökseen` : "")
+        );
+      }
+      return (
+        `Off route · ${dist} m from route` +
+        (c ? ` · ${Math.round(b)} m to next turn` : "")
+      );
+    }
+    case "voiceOn":
+      return fi ? "Puheopastus käytössä" : "Voice prompts on";
+    case "simFinished":
+      return fi ? "Reittisimulaatio valmis" : "Route simulation finished";
+    case "navEnded":
+      return fi ? "Navigointi päättyi" : "Navigation ended";
+    case "langLocked":
+      return fi
+        ? "Lopeta navigointi vaihtaaksesi opastuksen kielen."
+        : "End navigation to change prompt language.";
+    case "langChanged":
+      return fi ? "Opastuksen kieli: Suomi" : "Prompt language: English";
+    default:
+      return "";
+  }
 }
 
 // Reduce a long GPX point list to something the router accepts.

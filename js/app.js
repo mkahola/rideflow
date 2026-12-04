@@ -9,10 +9,13 @@ import {
   formatTime,
   getTurnArrow,
   haversine,
+  navPrompt,
+  normalizePromptLang,
   offsetCoordinate,
   routeStopsForReroute,
   sampleGpxPoints,
   snapToRoute,
+  speechLocale,
   stepIcon,
   turnInstruction,
 } from "./nav-core.js";
@@ -117,22 +120,36 @@ let tiles = L.tileLayer(tileUrl, {
   updateWhenIdle: false,
   keepBuffer: 4,
 }).addTo(map);
-let mapResizeFrame = 0;
-function scheduleMapResize() {
+let mapResizeFrame = 0,
+  lastMapWidth = 0,
+  lastMapHeight = 0;
+function scheduleMapResize({ force = false } = {}) {
   if (mapResizeFrame) cancelAnimationFrame(mapResizeFrame);
   mapResizeFrame = requestAnimationFrame(() => {
     mapResizeFrame = 0;
-    map.invalidateSize({ pan: false, debounceMoveend: true });
+    const el = $("#map");
+    const w = el?.clientWidth || 0,
+      h = el?.clientHeight || 0;
+    if (!force && w === lastMapWidth && h === lastMapHeight) return;
+    lastMapWidth = w;
+    lastMapHeight = h;
+    if (map._panAnim?._inProgress || map._animatingZoom || map._flyToFrame) {
+      if (typeof map.stop === "function") map.stop();
+    }
+    map.invalidateSize({ pan: true, animate: false });
+    if (typeof map._updateRotatePaneTransform === "function") {
+      map._updateRotatePaneTransform();
+    }
   });
 }
 if ("ResizeObserver" in window) {
-  const mapResizeObserver = new ResizeObserver(scheduleMapResize);
+  const mapResizeObserver = new ResizeObserver(() => scheduleMapResize());
   mapResizeObserver.observe($("#map"));
 }
-window.addEventListener("resize", scheduleMapResize, { passive: true });
+window.addEventListener("resize", () => scheduleMapResize(), { passive: true });
 window.addEventListener(
   "orientationchange",
-  () => setTimeout(scheduleMapResize, 250),
+  () => setTimeout(() => scheduleMapResize({ force: true }), 250),
   { passive: true },
 );
 const ORS_PROXY = "https://ors-proxy.mika-kahola.workers.dev";
@@ -180,7 +197,7 @@ function draw(fitMap = true) {
       stops[i].name = "Pinned waypoint";
       stops[i].pending = false;
       draw(false);
-      scheduleRouteBuild();
+      scheduleRouteBuild({ fit: false });
     });
     markers.push(m);
   });
@@ -235,7 +252,7 @@ function removeStop(i) {
     return notify("The route always starts from your current location.");
   stops.splice(i, 1);
   draw(false);
-  scheduleRouteBuild();
+  scheduleRouteBuild({ fit: false });
 }
 window.removeStop = removeStop;
 $("#stoplist").addEventListener("click", (e) => {
@@ -248,6 +265,29 @@ map.on("popupopen", (e) => {
   if (b)
     b.addEventListener("click", () => removeStop(Number(b.dataset.remove)));
 });
+
+// Prompt language (English / Finnish), remembered between visits.
+const PROMPT_LANG_KEY = "rideflow-prompt-lang";
+let promptLang = "en";
+try {
+  promptLang = normalizePromptLang(localStorage.getItem(PROMPT_LANG_KEY));
+} catch {}
+const promptLangSelect = $("#promptLang");
+if (promptLangSelect) {
+  promptLangSelect.value = promptLang;
+  promptLangSelect.addEventListener("change", () => {
+    if (editingLocked()) {
+      promptLangSelect.value = promptLang;
+      return notify(navPrompt("langLocked", promptLang));
+    }
+    promptLang = normalizePromptLang(promptLangSelect.value);
+    try {
+      localStorage.setItem(PROMPT_LANG_KEY, promptLang);
+    } catch {}
+    notify(navPrompt("langChanged", promptLang));
+    if (stops.length > 1) scheduleRouteBuild({ fit: false });
+  });
+}
 
 // Route options (ORS avoid_features), remembered between visits.
 const ROUTE_OPTS_KEY = "rideflow-route-options";
@@ -274,7 +314,7 @@ try {
     try {
       localStorage.setItem(ROUTE_OPTS_KEY, JSON.stringify(routeOptions));
     } catch {}
-    if (stops.length > 1) scheduleRouteBuild();
+    if (stops.length > 1) scheduleRouteBuild({ fit: false });
   });
 });
 function fixStartLocation(pos) {
@@ -293,7 +333,7 @@ function fixStartLocation(pos) {
   draw(false);
   return true;
 }
-function scheduleRouteBuild() {
+function scheduleRouteBuild({ fit = true } = {}) {
   if (routeBuildTimer) clearTimeout(routeBuildTimer);
   const serial = ++routeBuildSerial;
   clearRoute();
@@ -313,7 +353,7 @@ function scheduleRouteBuild() {
   $("#simulateBtn").disabled = true;
   routeBuildTimer = setTimeout(() => {
     routeBuildTimer = null;
-    buildRoute({ serial });
+    buildRoute({ serial, fit });
   }, 300);
 }
 map.on("click", (e) => {
@@ -326,7 +366,7 @@ map.on("click", (e) => {
     type: "waypoint",
   });
   draw(false);
-  scheduleRouteBuild();
+  scheduleRouteBuild({ fit: false });
   notify("Waypoint added · route recalculating");
 });
 function placeFromFeature(f) {
@@ -829,7 +869,7 @@ async function requestRoute(stopList) {
   const body = {
     coordinates: stopList.map((s) => [s.lon, s.lat]),
     instructions: true,
-    language: "en",
+    language: promptLang,
     units: "km",
     geometry_simplify: true,
   };
@@ -907,6 +947,7 @@ function applyRoute(data, { fit = true } = {}) {
 }
 async function buildRoute({
   startNavigation = false,
+  fit = true,
   serial = ++routeBuildSerial,
 } = {}) {
   clearRoute(startNavigation);
@@ -946,7 +987,7 @@ async function buildRoute({
       );
     }
     draw(false);
-    if (startNavigation || p)
+    if (startNavigation || (p && fit))
       map.setView([stops[0].lat, stops[0].lon], 15, { animate: false });
     if (startNavigation) {
       $("#navInstruction").textContent = "Finding your route…";
@@ -954,7 +995,7 @@ async function buildRoute({
     }
     const data = await requestRoute(stops);
     if (serial !== routeBuildSerial) return;
-    applyRoute(data, { fit: !startNavigation });
+    applyRoute(data, { fit: !startNavigation && fit });
     notify("Route ready · ride safe");
     if (startNavigation) startNavigationMode();
   } catch (e) {
@@ -1053,8 +1094,17 @@ getCurrentPosition()
 function speak(text) {
   if (navMuted || !("speechSynthesis" in window)) return;
   speechSynthesis.cancel();
+  const locale = speechLocale(promptLang);
   let u = new SpeechSynthesisUtterance(text);
-  u.lang = "en-US";
+  u.lang = locale;
+  if (typeof speechSynthesis.getVoices === "function") {
+    const langPrefix = locale.slice(0, 2).toLowerCase();
+    const voices = speechSynthesis.getVoices() || [];
+    const match =
+      voices.find((v) => String(v.lang || "").toLowerCase() === locale.toLowerCase()) ||
+      voices.find((v) => String(v.lang || "").toLowerCase().startsWith(langPrefix));
+    if (match) u.voice = match;
+  }
   u.rate = 1.02;
   u.volume = 1;
   speechSynthesis.speak(u);
@@ -1080,7 +1130,7 @@ function startNavigationMode({ simulate = false } = {}) {
   $("#navigateBtn").textContent = simulate
     ? "Simulation running"
     : "Navigation active";
-  speak("Navigation started. " + turnInstruction(navSteps[0]));
+  speak(navPrompt("navStarted", promptLang, turnInstruction(navSteps[0], promptLang)));
   if (simulate) {
     simulationActive = true;
     $("#simulateBtn").textContent = "Stop simulation";
@@ -1132,7 +1182,7 @@ function startNavigationMode({ simulate = false } = {}) {
           if (!simulationActive) return;
           simulationActive = false;
           stopNavigation(false);
-          notify("Route simulation finished");
+          notify(navPrompt("simFinished", promptLang));
         }, 1000);
       }
     };
@@ -1239,7 +1289,7 @@ document.addEventListener("visibilitychange", () => {
   if ((navActive || navStarting) && document.visibilityState === "visible")
     requestScreenWakeLock();
 });
-function updatePositionMarker(lat, lon, heading, speed) {
+function updatePositionMarker(lat, lon, heading, speed, { rotateMap = true } = {}) {
   const speedKmh = Number(speed);
   $("#currentSpeed").textContent =
     Number.isFinite(speedKmh) && speedKmh >= 0
@@ -1294,20 +1344,43 @@ function updatePositionMarker(lat, lon, heading, speed) {
     window.riderAnimationFrame = requestAnimationFrame(animate);
   }
   window.lastFix = [lon, lat];
-  if (navActive && typeof map.setHeading === "function") {
+  let bearingChanged = false,
+    nextHeading = null;
+  if (navActive) {
     let prior = window.lastMapHeading;
     if (prior == null) {
-      map.setHeading(direction);
-      window.lastMapHeading = direction;
+      nextHeading = direction;
     } else {
       let delta = ((direction - prior + 540) % 360) - 180;
       if (Math.abs(delta) >= 18) {
-        let smoothed = (prior + delta * 0.65 + 360) % 360;
-        map.setHeading(smoothed);
-        window.lastMapHeading = smoothed;
+        nextHeading = (prior + delta * 0.65 + 360) % 360;
+      }
+    }
+    if (nextHeading !== null) {
+      window.lastMapHeading = nextHeading;
+      bearingChanged = true;
+      if (rotateMap) {
+        if (map._panAnim?._inProgress || map._animatingZoom || map._flyToFrame) {
+          if (typeof map.stop === "function") map.stop();
+        }
+        if (typeof map.setBearing === "function") map.setBearing(-nextHeading);
+        else if (typeof map.setHeading === "function") map.setHeading(nextHeading);
       }
     }
   }
+  if (rotateMap || !navActive) {
+    const arrowEl = window.riderMarker
+      ?.getElement?.()
+      ?.querySelector(".location-arrow");
+    if (arrowEl) {
+      const mapBearing =
+        typeof map.getBearing === "function" ? map.getBearing() : 0;
+      const arrowRotation =
+        (direction + (Number.isFinite(mapBearing) ? mapBearing : 0) + 360) % 360;
+      arrowEl.style.transform = `rotate(${arrowRotation}deg)`;
+    }
+  }
+  return { bearingChanged, direction, nextHeading };
 }
 function onNavPosition(pos) {
   if (!navActive) return;
@@ -1349,12 +1422,12 @@ function onNavPosition(pos) {
   }
   if (!offRouteActive && offRouteFixes >= 3) {
     offRouteActive = true;
-    speak("You may be off route. Follow the highlighted route back.");
-    notify("GPS shows you may be off route");
+    speak(navPrompt("offRouteSpeech", promptLang));
+    notify(navPrompt("offRouteToast", promptLang));
   } else if (offRouteActive && onRouteFixes >= 2) {
     offRouteActive = false;
     offRouteFixes = 0;
-    speak("Back on route.");
+    speak(navPrompt("backOnRouteSpeech", promptLang));
   }
   if (
     offRouteActive &&
@@ -1371,11 +1444,12 @@ function onNavPosition(pos) {
         : pos.coords.heading,
     displayHeading =
       best.distance <= threshold ? routeBearing : pos.coords.heading;
-  updatePositionMarker(
+  const { bearingChanged, direction, nextHeading } = updatePositionMarker(
     markerCoordinate[1],
     markerCoordinate[0],
     displayHeading,
     pos.coords.speed,
+    { rotateMap: false },
   );
   const along = lastRouteAlongMeters;
   const routeLength = routeCumulative[routeCumulative.length - 1] || 0;
@@ -1383,9 +1457,9 @@ function onNavPosition(pos) {
     if (!arrived) {
       arrived = true;
       $("#navArrow").textContent = "🏁";
-      $("#navInstruction").textContent = "You have arrived";
-      $("#navDistance").textContent = "Navigation will end shortly";
-      speak("You have arrived at your destination.");
+      $("#navInstruction").textContent = navPrompt("arrivedBanner", promptLang);
+      $("#navDistance").textContent = navPrompt("arrivedSub", promptLang);
+      speak(navPrompt("arrivedSpeech", promptLang));
       arrivalTimer = setTimeout(() => {
         arrivalTimer = null;
         if (navActive && arrived) stopNavigation();
@@ -1435,19 +1509,53 @@ function onNavPosition(pos) {
     ),
     cameraAccuracy = Number(pos.coords.accuracy) || 20,
     cameraDeadband = Math.max(25, Math.min(45, cameraAccuracy * 0.9));
-  if (Math.abs(map.getZoom() - targetZoom) > 0.01) {
-    navProgrammaticZoom = targetZoom;
-    map.setView(cameraTarget, targetZoom, {
-      animate: true,
-      duration: 0.6,
-      easeLinearity: 0.2,
-    });
+  const zoomChanged = Math.abs(map.getZoom() - targetZoom) > 0.01;
+  if (bearingChanged || zoomChanged) {
+    if (map._panAnim?._inProgress || map._animatingZoom || map._flyToFrame) {
+      if (typeof map.stop === "function") map.stop();
+    }
+    if (zoomChanged) navProgrammaticZoom = targetZoom;
+    navCameraUpdating = true;
+    try {
+      map.setView(cameraTarget, targetZoom, { animate: false });
+      if (bearingChanged) {
+        if (typeof map.setBearing === "function") map.setBearing(-nextHeading);
+        else if (typeof map.setHeading === "function") map.setHeading(nextHeading);
+      }
+      if (typeof map._commitRotatePan === "function") {
+        map._commitRotatePan();
+      }
+    } finally {
+      navCameraUpdating = false;
+    }
   } else if (map.distance(map.getCenter(), cameraTarget) > cameraDeadband) {
+    const panePos =
+      typeof map._getMapPanePos === "function" ? map._getMapPanePos() : null;
+    const maxPaneDrift = Math.max(128, Math.min(mapSize.x, mapSize.y) * 0.45);
+    if (
+      panePos &&
+      !map._panAnim?._inProgress &&
+      !map._animatingZoom &&
+      Math.max(Math.abs(panePos.x), Math.abs(panePos.y)) > maxPaneDrift &&
+      typeof map._commitRotatePan === "function"
+    ) {
+      map._commitRotatePan();
+    }
     map.panTo(cameraTarget, {
       animate: true,
-      duration: 0.7,
+      duration: 0.45,
       easeLinearity: 0.35,
     });
+  }
+  const arrowEl = window.riderMarker
+    ?.getElement?.()
+    ?.querySelector(".location-arrow");
+  if (arrowEl) {
+    const mapBearing =
+      typeof map.getBearing === "function" ? map.getBearing() : 0;
+    const arrowRotation =
+      (direction + (Number.isFinite(mapBearing) ? mapBearing : 0) + 360) % 360;
+    arrowEl.style.transform = `rotate(${arrowRotation}deg)`;
   }
   const active = $("#routeStep" + navIndex);
   if (active && !active.classList.contains("active")) {
@@ -1458,28 +1566,29 @@ function onNavPosition(pos) {
     if (!$("#sidebar").classList.contains("menu-hidden"))
       active.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
+  const spokenTurnText = turnStep ? turnInstruction(turnStep, promptLang) : "";
   $("#navArrow").textContent = turnStep ? getTurnArrow(turnStep.type) : "↑";
   $("#navInstruction").textContent = turnStep
-    ? turnInstruction(turnStep)
-    : "Continue along the route";
+    ? spokenTurnText
+    : navPrompt("continueRoute", promptLang);
   $("#navDistance").textContent = turnStep
-    ? remaining > 1000
-      ? (remaining / 1000).toFixed(1) + " km to next turn"
-      : Math.round(remaining) + " m to next turn"
-    : "No more turns";
+    ? navPrompt("distanceToTurn", promptLang, remaining)
+    : navPrompt("noMoreTurns", promptLang);
   const band = turnStep ? distanceBand(remaining) : "none";
   if (lastSpokenStep !== turnIndex || lastSpokenBand !== band) {
     if (turnStep && band !== "far")
-      speak(bandPhrase(band) + ", " + turnInstruction(turnStep));
+      speak(bandPhrase(band, promptLang) + ", " + spokenTurnText);
     lastSpokenStep = turnIndex;
     lastSpokenBand = band;
   }
   if (offRouteActive)
-    $("#navDistance").textContent =
-      "Off route · " +
-      Math.round(best.distance) +
-      " m from route" +
-      (turnStep ? " · " + Math.round(remaining) + " m to next turn" : "");
+    $("#navDistance").textContent = navPrompt(
+      "offRouteBanner",
+      promptLang,
+      best.distance,
+      remaining,
+      Boolean(turnStep),
+    );
 }
 // Resets per-route navigation progress and derives the geometry helpers.
 function prepareNavProgress() {
@@ -1506,8 +1615,8 @@ async function rerouteFrom(lat, lon) {
   rerouting = true;
   lastRerouteAt = Date.now();
   const previous = routeData;
-  notify("Off route · finding a new route");
-  speak("Rerouting.");
+  notify(navPrompt("rerouteToast", promptLang));
+  speak(navPrompt("rerouteSpeech", promptLang));
   try {
     const here = {
       name: "My location",
@@ -1530,8 +1639,8 @@ async function rerouteFrom(lat, lon) {
     applyRoute(data, { fit: false });
     draw(false);
     prepareNavProgress();
-    speak("New route found.");
-    notify("New route ready");
+    speak(navPrompt("newRouteSpeech", promptLang));
+    notify(navPrompt("newRouteToast", promptLang));
   } catch (e) {
     notify("Reroute failed · " + e.message);
   } finally {
@@ -1565,8 +1674,22 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   navZoomedStep = -1;
   releaseScreenWakeLock();
   if (!keepFullscreen) exitAndroidFullscreen();
+  if (map._panAnim?._inProgress || map._animatingZoom || map._flyToFrame) {
+    if (typeof map.stop === "function") map.stop();
+  }
   if (typeof map.stopHeadingUp === "function") map.stopHeadingUp();
-  if (typeof map.setBearing === "function") map.setBearing(0);
+  if (
+    typeof map.setBearing === "function" &&
+    (typeof map.getBearing !== "function" || map.getBearing() !== 0)
+  ) {
+    map.setBearing(0);
+  }
+  if (typeof map._commitRotatePan === "function") map._commitRotatePan();
+  window.lastMapHeading = null;
+  const arrowEl = window.riderMarker
+    ?.getElement?.()
+    ?.querySelector(".location-arrow");
+  if (arrowEl) arrowEl.style.transform = "";
   if (navWatchId !== null) {
     navigator.geolocation.clearWatch(navWatchId);
     navWatchId = null;
@@ -1577,7 +1700,7 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
     ? `· ${stops.length} STOPS · ${$("#distance").textContent}`
     : "· TAP MAP TO ADD A STOP";
   $("#navigateBtn").innerHTML = '<span style="font-size:15px">➤</span>Navigate';
-  if (showToast) notify("Navigation ended");
+  if (showToast) notify(navPrompt("navEnded", promptLang));
 }
 $("#stopNavBtn").onclick = () => stopNavigation();
 $("#simulateBtn").onclick = () => {
@@ -1598,7 +1721,11 @@ $("#voiceBtn").onclick = () => {
     : "Mute voice prompts";
   if (navMuted && "speechSynthesis" in window) speechSynthesis.cancel();
   else if (navActive)
-    speak(navSteps[navIndex]?.instruction || "Voice prompts on");
+    speak(
+      navSteps[navIndex]
+        ? turnInstruction(navSteps[navIndex], promptLang)
+        : navPrompt("voiceOn", promptLang),
+    );
 };
 function setDark(on) {
   document.body.classList.toggle("dark", on);

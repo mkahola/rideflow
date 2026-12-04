@@ -51,8 +51,11 @@ class El {
 const els = {};
 const getEl = (sel) => (els[sel] ??= new El());
 const body = new El();
+const winListeners = {};
 globalThis.window = globalThis;
-globalThis.addEventListener = () => {};
+globalThis.addEventListener = (type, fn) => {
+  (winListeners[type] ??= []).push(fn);
+};
 globalThis.document = {
   querySelector: getEl,
   querySelectorAll: () => [],
@@ -65,14 +68,20 @@ els["#sidebar"] = new El();
 els["#sidebar"].classes.add("menu-hidden");
 
 const spoken = [];
+const spokenUtterances = [];
 globalThis.SpeechSynthesisUtterance = class {
   constructor(text) {
     this.text = text;
+    this.lang = "en-US";
   }
 };
 globalThis.speechSynthesis = {
   cancel() {},
-  speak: (u) => spoken.push(u.text),
+  getVoices: () => [{ lang: "en-US", name: "EN" }, { lang: "fi-FI", name: "FI" }],
+  speak: (u) => {
+    spoken.push(u.text);
+    spokenUtterances.push({ text: u.text, lang: u.lang, voice: u.voice?.lang });
+  },
 };
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
 globalThis.localStorage = { getItem: () => null, setItem() {} };
@@ -111,6 +120,16 @@ const fix = (lon, lat = 60.0, speed = 14) =>
 
 // ---- stubbed Leaflet -------------------------------------------------------
 const mapHandlers = {};
+const mapCalls = {
+  setBearing: [],
+  setHeading: [],
+  setView: [],
+  panTo: [],
+  fitBounds: [],
+  invalidateSize: [],
+  stop: 0,
+};
+let bearing = 0;
 const chain = () =>
   new Proxy(function () {}, {
     get: (_, p) => (p === "then" ? undefined : chain()),
@@ -119,6 +138,33 @@ const chain = () =>
 const mapObj = new Proxy(
   {
     on: (type, fn) => ((mapHandlers[type] = fn), mapObj),
+    stop: () => (mapCalls.stop++, mapObj),
+    setBearing: (b) => {
+      bearing = b;
+      mapCalls.setBearing.push(b);
+      return mapObj;
+    },
+    getBearing: () => bearing,
+    setHeading: (h) => {
+      mapCalls.setHeading.push(h);
+      return mapObj;
+    },
+    setView: (c, z, opts) => {
+      mapCalls.setView.push({ c, z, opts });
+      return mapObj;
+    },
+    panTo: (c, opts) => {
+      mapCalls.panTo.push({ c, opts });
+      return mapObj;
+    },
+    fitBounds: (b, opts) => {
+      mapCalls.fitBounds.push({ b, opts });
+      return mapObj;
+    },
+    invalidateSize: (opts) => {
+      mapCalls.invalidateSize.push(opts);
+      return mapObj;
+    },
     getZoom: () => 15,
     getSize: () => ({ x: 400, y: 800 }),
     getCenter: () => ({ lat: 60, lng: 24 }),
@@ -151,7 +197,7 @@ globalThis.L = {
 
 // ---- stubbed routing API ---------------------------------------------------
 const fetchCalls = [];
-function fakeRoute(coords) {
+function fakeRoute(coords, language = "en") {
   const geom = [coords[0]],
     wp = [0];
   coords.slice(1).forEach((c, i) => {
@@ -160,8 +206,12 @@ function fakeRoute(coords) {
       geom.push([p[0] + ((c[0] - p[0]) * k) / 10, p[1] + ((c[1] - p[1]) * k) / 10]);
     wp.push(geom.length - 1);
   });
+  const fi = language === "fi";
   const steps = coords.slice(1).map((c, i) => ({
-    instruction: i === 0 ? "Head east" : "Turn right onto Main",
+    instruction:
+      i === 0
+        ? fi ? "Suuntaa itään" : "Head east"
+        : fi ? "Käänny oikealle tielle Main" : "Turn right onto Main",
     name: i === 0 ? "A" : "Main",
     type: i === 0 ? 11 : 1,
     distance: haversine(coords[i], c) / 1000,
@@ -169,7 +219,7 @@ function fakeRoute(coords) {
     way_points: [wp[i], wp[i + 1]],
   }));
   steps.push({
-    instruction: "Arrive at destination",
+    instruction: fi ? "Kohde saavutettu" : "Arrive at destination",
     name: "-",
     type: 10,
     distance: 0,
@@ -191,7 +241,7 @@ function fakeRoute(coords) {
 globalThis.fetch = async (url, opts) => {
   const req = JSON.parse(opts.body);
   fetchCalls.push(req);
-  return { ok: true, status: 200, text: async () => JSON.stringify(fakeRoute(req.coordinates)) };
+  return { ok: true, status: 200, text: async () => JSON.stringify(fakeRoute(req.coordinates, req.language)) };
 };
 
 // ---- the scenario ----------------------------------------------------------
@@ -208,6 +258,7 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   assert.equal(fetchCalls.length, 1, "taps are debounced into one route request");
   assert.equal(els["#stopCount"].textContent, "3 STOPS");
   assert.equal(String(els["#turns"].textContent), "3");
+  assert.equal(mapCalls.fitBounds.length, 0, "map-tap waypoints keep scrolled viewport");
 
   els["#navigateBtn"].onclick();
   await sleep(200);
@@ -222,7 +273,12 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   assert.ok(body.classes.has("navigation-active"), "still navigating after tap");
 
   // 2. The turn is announced against where the turn IS (the middle stop).
+  mapCalls.setView.length = 0;
+  mapCalls.setBearing.length = 0;
   fix(24.001);
+  assert.equal(mapCalls.setHeading.length, 0, "does not use RAF setHeading loop");
+  assert.equal(mapCalls.setBearing.length, 1, "uses synchronous setBearing");
+  assert.equal(mapCalls.setView.at(-1)?.opts?.animate, false, "bearing change commits view without animation");
   assert.equal(els["#navInstruction"].textContent, "Turn right onto Main");
   assert.match(els["#navDistance"].textContent, /^1\.3 km to next turn$/);
   fix(24.02); // ~278 m before the turn
@@ -264,4 +320,64 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   await sleep(500);
   assert.equal(els["#stopCount"].textContent, "3 STOPS", "taps work again");
   assert.equal(fetchCalls.length, 4);
+
+  // 7. Orientation change invalidates map with pan: true so leaflet-rotate resets rotated tiles.
+  mapCalls.invalidateSize.length = 0;
+  (winListeners.orientationchange || []).forEach((fn) => fn());
+  await sleep(320);
+  assert.equal(mapCalls.invalidateSize.at(-1)?.pan, true);
+  assert.equal(mapCalls.invalidateSize.at(-1)?.animate, false);
+});
+
+test("simulation mode & Finnish prompts", async () => {
+  // Verify simulation runs cleanly, sets view + bearing synchronously, and stops cleanly.
+  mapCalls.setView.length = 0;
+  mapCalls.setBearing.length = 0;
+  spoken.length = 0;
+  spokenUtterances.length = 0;
+
+  els["#simulateBtn"].onclick();
+  assert.ok(body.classes.has("navigation-active"), "simulation activates navigation");
+  assert.ok(mapCalls.setView.length >= 1, "simulation sets camera view immediately");
+  assert.equal(mapCalls.setView.at(-1)?.opts?.animate, false, "simulation commits initial view without animation");
+  assert.ok(mapCalls.setBearing.length >= 1, "simulation applies bearing rotation");
+  assert.ok(spoken.some((s) => s.startsWith("Navigation started.")));
+  els["#stopNavBtn"].onclick();
+  assert.ok(!body.classes.has("navigation-active"), "stopNavBtn ends simulation");
+
+  // Switch prompt language to Finnish and verify ORS request + Finnish prompts & speech.
+  const prevFetchCount = fetchCalls.length;
+  els["#promptLang"].value = "fi";
+  els["#promptLang"].listeners.change();
+  await sleep(500);
+  assert.equal(fetchCalls.length, prevFetchCount + 1, "changing prompt language rebuilds route");
+  assert.equal(fetchCalls.at(-1).language, "fi", "ORS request specifies Finnish language");
+
+  spoken.length = 0;
+  spokenUtterances.length = 0;
+  els["#navigateBtn"].onclick();
+  await sleep(200);
+  assert.ok(body.classes.has("navigation-active"));
+  assert.ok(spoken.includes("Navigointi aloitettu. Suuntaa itään"), spoken.join(" | "));
+  assert.equal(spokenUtterances.at(-1).lang, "fi-FI");
+  assert.equal(spokenUtterances.at(-1).voice, "fi-FI");
+
+  // Route from test 1 is [24.03, 60.01] -> [24.05, 60.0] -> [24.04, 60.002].
+  // Approach the middle stop [24.05, 60.0] along the first leg, then turn onto the last leg.
+  fix(24.0475, 60.00125);
+  assert.ok(
+    spoken.includes("200 metrin päässä, Käänny oikealle tielle Main"),
+    spoken.join(" | "),
+  );
+  assert.ok(
+    els["#navDistance"].textContent.includes("seuraavaan käännökseen"),
+    els["#navDistance"].textContent,
+  );
+  fix(24.048, 60.0004);
+  assert.equal(els["#navInstruction"].textContent, "Jatka reittiä pitkin");
+  assert.equal(els["#navDistance"].textContent, "Ei enää käännöksiä");
+  fix(24.0401, 60.002);
+  assert.equal(els["#navInstruction"].textContent, "Olet saapunut perille");
+  assert.ok(spoken.includes("Olet saapunut määränpäähäsi."));
+  els["#stopNavBtn"].onclick();
 });

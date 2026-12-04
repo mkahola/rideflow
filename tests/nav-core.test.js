@@ -11,10 +11,13 @@ import {
   formatTime,
   getTurnArrow,
   haversine,
+  navPrompt,
+  normalizePromptLang,
   offsetCoordinate,
   routeStopsForReroute,
   sampleGpxPoints,
   snapToRoute,
+  speechLocale,
   stepIcon,
   turnInstruction,
 } from "../js/nav-core.js";
@@ -204,4 +207,36 @@ test("avoidFeatures maps toggles to ORS names", () => {
     ["highways", "tollways", "ferries"],
   );
   assert.deepEqual(avoidFeatures({ ferries: true }), ["ferries"]);
+});
+
+test("Finnish localization: turnInstruction, bandPhrase, speechLocale, and prompts", () => {
+  assert.equal(normalizePromptLang("fi"), "fi");
+  assert.equal(normalizePromptLang("other"), "en");
+  assert.equal(speechLocale("fi"), "fi-FI");
+  assert.equal(speechLocale("en"), "en-US");
+
+  assert.equal(bandPhrase("200m", "fi"), "200 metrin päässä");
+  assert.equal(bandPhrase("50m", "fi"), "50 metrin päässä");
+  assert.equal(bandPhrase("now", "fi"), "Nyt");
+
+  assert.equal(
+    turnInstruction({ instruction: "Suntaa pohjoiseen", name: "Mannerheimintie" }, "fi"),
+    "Suuntaa pohjoiseen tielle Mannerheimintie",
+  );
+  assert.equal(
+    turnInstruction({ instruction: "Käänny jyrkästi vasemalle tielle", name: "Kehä I" }, "fi"),
+    "Käänny jyrkästi vasemmalle tielle Kehä I",
+  );
+  assert.equal(
+    turnInstruction({ instruction: "Käänny oikealle tielle Turuntie", name: "Turuntie" }, "fi"),
+    "Käänny oikealle tielle Turuntie",
+  );
+  assert.equal(
+    turnInstruction({ instruction: "Aja liikenneympyrään ja poistu liittymästä 2 tielle {wayname}", name: "-" }, "fi"),
+    "Aja liikenneympyrään ja poistu liittymästä 2",
+  );
+  assert.equal(turnInstruction({}, "fi"), "Jatka");
+  assert.equal(navPrompt("arrivedSpeech", "fi"), "Olet saapunut määränpäähäsi.");
+  assert.equal(navPrompt("distanceToTurn", "fi", 150), "150 m seuraavaan käännökseen");
+  assert.equal(navPrompt("distanceToTurn", "fi", 1500), "1.5 km seuraavaan käännökseen");
 });
