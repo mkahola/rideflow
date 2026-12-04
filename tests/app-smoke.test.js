@@ -1,0 +1,267 @@
+// End-to-end smoke test of js/app.js against a stubbed DOM, Leaflet, GPS and
+// routing API. It exercises the real navigation loop: building a route,
+// starting navigation, tap protection, voice prompts, rerouting and arrival.
+// It is not a substitute for testing in a real browser (rendering, CSP, the
+// service worker and the real ORS responses are not covered).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { haversine } from "../js/nav-core.js";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- minimal DOM -----------------------------------------------------------
+class El {
+  constructor() {
+    this.classes = new Set();
+    this.classList = {
+      add: (...c) => c.forEach((x) => this.classes.add(x)),
+      remove: (...c) => c.forEach((x) => this.classes.delete(x)),
+      contains: (c) => this.classes.has(c),
+      toggle: (c, force) => {
+        const on = force ?? !this.classes.has(c);
+        on ? this.classes.add(c) : this.classes.delete(c);
+        return on;
+      },
+    };
+    this.dataset = {};
+    this.style = {};
+    this.listeners = {};
+    this.textContent = "";
+    this.innerHTML = "";
+    this.value = "";
+    this.hidden = false;
+  }
+  addEventListener(type, fn) {
+    this.listeners[type] = fn;
+  }
+  setAttribute() {}
+  focus() {}
+  click() {}
+  scrollIntoView() {}
+  closest() {
+    return null;
+  }
+  querySelector() {
+    return new El();
+  }
+  getBoundingClientRect() {
+    return { bottom: 100 };
+  }
+}
+const els = {};
+const getEl = (sel) => (els[sel] ??= new El());
+const body = new El();
+globalThis.window = globalThis;
+globalThis.addEventListener = () => {};
+globalThis.document = {
+  querySelector: getEl,
+  querySelectorAll: () => [],
+  addEventListener() {},
+  body,
+  documentElement: new El(),
+  visibilityState: "visible",
+};
+els["#sidebar"] = new El();
+els["#sidebar"].classes.add("menu-hidden");
+
+const spoken = [];
+globalThis.SpeechSynthesisUtterance = class {
+  constructor(text) {
+    this.text = text;
+  }
+};
+globalThis.speechSynthesis = {
+  cancel() {},
+  speak: (u) => spoken.push(u.text),
+};
+globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+globalThis.location = { protocol: "file:" };
+globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 0);
+globalThis.cancelAnimationFrame = clearTimeout;
+
+// ---- stubbed GPS -----------------------------------------------------------
+let watchCb = null;
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  writable: true,
+  value: {
+    userAgent: "node",
+    geolocation: {
+      getCurrentPosition: (ok) =>
+        setTimeout(
+          () =>
+            ok({
+              coords: { latitude: 60.0, longitude: 24.0, heading: 90, speed: 0, accuracy: 5 },
+              timestamp: Date.now(),
+            }),
+          0,
+        ),
+      watchPosition: (cb) => ((watchCb = cb), 1),
+      clearWatch: () => (watchCb = null),
+    },
+  },
+});
+let clock = 1_000_000;
+const fix = (lon, lat = 60.0, speed = 14) =>
+  watchCb({
+    coords: { latitude: lat, longitude: lon, heading: 90, speed, accuracy: 5 },
+    timestamp: (clock += 1000),
+  });
+
+// ---- stubbed Leaflet -------------------------------------------------------
+const mapHandlers = {};
+const chain = () =>
+  new Proxy(function () {}, {
+    get: (_, p) => (p === "then" ? undefined : chain()),
+    apply: () => chain(),
+  });
+const mapObj = new Proxy(
+  {
+    on: (type, fn) => ((mapHandlers[type] = fn), mapObj),
+    getZoom: () => 15,
+    getSize: () => ({ x: 400, y: 800 }),
+    getCenter: () => ({ lat: 60, lng: 24 }),
+    distance: () => 0,
+    getBounds: () => ({}),
+  },
+  { get: (t, p) => (p in t ? t[p] : () => mapObj) },
+);
+const marker = () => {
+  let ll = { lat: 0, lng: 0 };
+  const m = {
+    addTo: () => m,
+    bindPopup: () => m,
+    bindTooltip: () => m,
+    on: () => m,
+    getLatLng: () => ll,
+    setLatLng: (v) => ((ll = Array.isArray(v) ? { lat: v[0], lng: v[1] } : v), m),
+  };
+  return m;
+};
+globalThis.L = {
+  map: () => mapObj,
+  control: { zoom: () => ({ addTo: () => {} }) },
+  tileLayer: () => ({ addTo: () => ({}) }),
+  divIcon: () => ({}),
+  marker,
+  geoJSON: () => ({ addTo: () => ({ getBounds: () => ({ pad: () => ({}) }) }), getBounds: () => ({ pad: () => ({}) }) }),
+  latLngBounds: () => ({ pad: () => ({}) }),
+};
+
+// ---- stubbed routing API ---------------------------------------------------
+const fetchCalls = [];
+function fakeRoute(coords) {
+  const geom = [coords[0]],
+    wp = [0];
+  coords.slice(1).forEach((c, i) => {
+    const p = coords[i];
+    for (let k = 1; k <= 10; k++)
+      geom.push([p[0] + ((c[0] - p[0]) * k) / 10, p[1] + ((c[1] - p[1]) * k) / 10]);
+    wp.push(geom.length - 1);
+  });
+  const steps = coords.slice(1).map((c, i) => ({
+    instruction: i === 0 ? "Head east" : "Turn right onto Main",
+    name: i === 0 ? "A" : "Main",
+    type: i === 0 ? 11 : 1,
+    distance: haversine(coords[i], c) / 1000,
+    duration: 60,
+    way_points: [wp[i], wp[i + 1]],
+  }));
+  steps.push({
+    instruction: "Arrive at destination",
+    name: "-",
+    type: 10,
+    distance: 0,
+    duration: 0,
+    way_points: [geom.length - 1, geom.length - 1],
+  });
+  const km = steps.reduce((s, x) => s + x.distance, 0);
+  return {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        geometry: { type: "LineString", coordinates: geom },
+        properties: { summary: { distance: km, duration: km * 60 }, segments: [{ steps }] },
+      },
+    ],
+  };
+}
+globalThis.fetch = async (url, opts) => {
+  const req = JSON.parse(opts.body);
+  fetchCalls.push(req);
+  return { ok: true, status: 200, text: async () => JSON.stringify(fakeRoute(req.coordinates)) };
+};
+
+// ---- the scenario ----------------------------------------------------------
+// Start (24.0, 60.0) -> mid (24.025) -> destination (24.05). At 60°N one
+// thousandth of a degree of longitude is about 55.7 m.
+test("navigation: tap protection, voice prompts, reroute, arrival", async () => {
+  await import("../js/app.js");
+  await sleep(50);
+  const click = mapHandlers.click;
+
+  click({ latlng: { lat: 60.0, lng: 24.025 } });
+  click({ latlng: { lat: 60.0, lng: 24.05 } });
+  await sleep(700);
+  assert.equal(fetchCalls.length, 1, "taps are debounced into one route request");
+  assert.equal(els["#stopCount"].textContent, "3 STOPS");
+  assert.equal(String(els["#turns"].textContent), "3");
+
+  els["#navigateBtn"].onclick();
+  await sleep(200);
+  assert.ok(body.classes.has("navigation-active"), "navigation started");
+  assert.ok(watchCb, "GPS watch registered");
+
+  // 1. A tap on the map while riding must not add a stop or end navigation.
+  click({ latlng: { lat: 60.001, lng: 24.01 } });
+  await sleep(500);
+  assert.equal(fetchCalls.length, 2, "no extra route request");
+  assert.equal(els["#stopCount"].textContent, "3 STOPS");
+  assert.ok(body.classes.has("navigation-active"), "still navigating after tap");
+
+  // 2. The turn is announced against where the turn IS (the middle stop).
+  fix(24.001);
+  assert.equal(els["#navInstruction"].textContent, "Turn right onto Main");
+  assert.match(els["#navDistance"].textContent, /^1\.3 km to next turn$/);
+  fix(24.02); // ~278 m before the turn
+  fix(24.0225); // ~139 m
+  fix(24.0238); // ~67 m
+  fix(24.0246); // ~30 m
+  assert.ok(spoken.includes("In 200 meters, Turn right onto Main"), spoken.join(" | "));
+  assert.ok(spoken.includes("In 100 meters, Turn right onto Main"));
+  assert.ok(spoken.includes("In 50 meters, Turn right onto Main"));
+  assert.ok(!spoken.some((s) => s.includes("200m")), "no 'In 200m meters'");
+
+  // 3. After the turn there are no more turns.
+  fix(24.0262);
+  assert.equal(els["#navInstruction"].textContent, "Continue along the route");
+
+  // 4. Riding away from the route triggers a reroute that drops the passed stop.
+  for (let i = 0; i < 5; i++) fix(24.03, 60.01);
+  await sleep(100);
+  assert.ok(spoken.includes("You may be off route. Follow the highlighted route back."));
+  assert.equal(fetchCalls.length, 3, "reroute requested");
+  const rr = fetchCalls[2].coordinates;
+  assert.deepEqual(rr[0], [24.03, 60.01], "new route starts at the rider");
+  assert.equal(rr.length, 2, "passed waypoint dropped");
+  assert.deepEqual(rr[1], [24.05, 60.0], "destination kept");
+  assert.ok(spoken.includes("New route found."));
+  assert.equal(els["#stopCount"].textContent, "2 STOPS");
+  assert.ok(body.classes.has("navigation-active"));
+
+  // 5. Arrival.
+  fix(24.03, 60.01);
+  fix(24.0499, 60.0);
+  assert.equal(els["#navInstruction"].textContent, "You have arrived");
+  assert.ok(spoken.includes("You have arrived at your destination."));
+
+  // 6. Ending navigation re-enables editing.
+  els["#stopNavBtn"].onclick();
+  assert.ok(!body.classes.has("navigation-active"));
+  click({ latlng: { lat: 60.002, lng: 24.04 } });
+  await sleep(500);
+  assert.equal(els["#stopCount"].textContent, "3 STOPS", "taps work again");
+  assert.equal(fetchCalls.length, 4);
+});

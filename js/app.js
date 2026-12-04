@@ -1,0 +1,1640 @@
+import {
+  TURN_TYPES,
+  annotateStepEnds,
+  avoidFeatures,
+  bandPhrase,
+  bearingDegrees,
+  buildCumulative,
+  distanceBand,
+  formatTime,
+  getTurnArrow,
+  haversine,
+  offsetCoordinate,
+  routeStopsForReroute,
+  sampleGpxPoints,
+  snapToRoute,
+  stepIcon,
+  turnInstruction,
+} from "./nav-core.js";
+const $ = (s) => document.querySelector(s);
+let stops = [
+    {
+      name: "Current location",
+      lat: 60.2055,
+      lon: 24.6559,
+      type: "start",
+      pending: true,
+    },
+  ],
+  routeLayer = null,
+  routeCoreLayer = null,
+  markers = [],
+  routeData = null,
+  manualTheme = false,
+  navWatchId = null,
+  navActive = false,
+  navMuted = false,
+  navSteps = [],
+  navIndex = 0,
+  lastRouteIndex = 0,
+  routeCumulative = [],
+  lastSpokenStep = -1,
+  lastSpokenBand = "",
+  navBaseZoom = 15,
+  navZoomedStep = -1,
+  navCameraUpdating = false,
+  startLocationLocked = false,
+  routeBuildTimer = null,
+  routeBuildSerial = 0,
+  startMode = "current",
+  startSuggestions = [],
+  startSuggestIndex = -1,
+  startSuggestQuery = "",
+  startSuggestTimer = null,
+  startSearchController = null,
+  lastRouteAlongMeters = 0,
+  lastGpsTimestamp = 0,
+  offRouteFixes = 0,
+  onRouteFixes = 0,
+  offRouteActive = false,
+  navProgrammaticZoom = null,
+  simulationTimer = null,
+  simulationFinishTimer = null,
+  simulationActive = false,
+  simulationDistance = 0,
+  simulationLastTime = 0,
+  wakeLockSentinel = null,
+  wakeLockPending = false,
+  navStarting = false,
+  androidFullscreenActive = false,
+  suggestions = [],
+  suggestionIndex = -1,
+  suggestionQuery = "",
+  suggestTimer = null,
+  searchController = null,
+  arrived = false,
+  arrivalTimer = null,
+  rerouting = false,
+  lastRerouteAt = 0;
+const REROUTE_AFTER_FIXES = 5;
+const REROUTE_COOLDOWN_MS = 20000;
+const ARRIVAL_M = 30;
+// While navigating, anything that would rebuild the route (and therefore end
+// navigation) is blocked, so a stray tap on a bumpy road can't cancel guidance.
+function editingLocked() {
+  return navActive || navStarting;
+}
+const map = L.map("map", {
+  zoomControl: false,
+  rotate: true,
+  dragRotate: false,
+  shiftKeyRotate: false,
+  touchRotate: false,
+  fadeAnimation: false,
+}).setView([60.2055, 24.6559], 12);
+L.control.zoom({ position: "bottomright" }).addTo(map);
+map.on("zoomend", () => {
+  if (!navActive || navCameraUpdating) return;
+  const zoom = map.getZoom();
+  if (
+    navProgrammaticZoom !== null &&
+    Math.abs(zoom - navProgrammaticZoom) < 0.01
+  ) {
+    navProgrammaticZoom = null;
+    return;
+  }
+  navBaseZoom = zoom;
+  navZoomedStep = -1;
+});
+const tileUrl = "https://tile.openstreetmap.de/{z}/{x}/{y}.png";
+let tiles = L.tileLayer(tileUrl, {
+  maxZoom: 19,
+  attribution: "© OpenStreetMap contributors",
+  updateWhenZooming: true,
+  updateWhenIdle: false,
+  keepBuffer: 4,
+}).addTo(map);
+let mapResizeFrame = 0;
+function scheduleMapResize() {
+  if (mapResizeFrame) cancelAnimationFrame(mapResizeFrame);
+  mapResizeFrame = requestAnimationFrame(() => {
+    mapResizeFrame = 0;
+    map.invalidateSize({ pan: false, debounceMoveend: true });
+  });
+}
+if ("ResizeObserver" in window) {
+  const mapResizeObserver = new ResizeObserver(scheduleMapResize);
+  mapResizeObserver.observe($("#map"));
+}
+window.addEventListener("resize", scheduleMapResize, { passive: true });
+window.addEventListener(
+  "orientationchange",
+  () => setTimeout(scheduleMapResize, 250),
+  { passive: true },
+);
+const ORS_PROXY = "https://ors-proxy.mika-kahola.workers.dev";
+function esc(s) {
+  return String(s).replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+}
+function notify(s) {
+  let t = $("#toast");
+  t.textContent = s;
+  t.classList.add("show");
+  clearTimeout(window.toastTimer);
+  window.toastTimer = setTimeout(() => t.classList.remove("show"), 2500);
+}
+function pin(n) {
+  return L.divIcon({
+    className: "",
+    html: `<div class="numberpin"><i>${n}</i></div>`,
+    iconSize: [26, 26],
+    iconAnchor: [13, 25],
+  });
+}
+function draw(fitMap = true) {
+  markers.forEach((m) => map.removeLayer(m));
+  markers = [];
+  stops.forEach((s, i) => {
+    if (s.pending || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return;
+    let m = L.marker([s.lat, s.lon], {
+      icon: pin(i + 1),
+      draggable: i !== 0 && !editingLocked(),
+    }).addTo(map);
+    m.bindPopup(
+      `<b>${i === 0 ? "START" : i === stops.length - 1 ? "DESTINATION" : "WAYPOINT"} ${i + 1}</b><br>${esc(s.name)}<br><button class="popupbtn" data-remove="${i}">Remove stop</button>`,
+    );
+    m.on("dragend", (e) => {
+      if (editingLocked()) return draw(false);
+      let p = e.target.getLatLng();
+      stops[i].lat = p.lat;
+      stops[i].lon = p.lng;
+      stops[i].name = "Pinned waypoint";
+      stops[i].pending = false;
+      draw(false);
+      scheduleRouteBuild();
+    });
+    markers.push(m);
+  });
+  $("#stopCount").textContent = `${stops.length} STOPS`;
+  $("#stoplist").innerHTML = stops
+    .map((s, i) => {
+      let position = s.pending
+          ? i === 0 && startMode === "address"
+            ? "Choose a starting address"
+            : "Waiting for first GPS fix"
+          : `${s.lat.toFixed(3)}, ${s.lon.toFixed(3)}`,
+        role =
+          i === 0
+            ? "START"
+            : i === stops.length - 1
+              ? "DESTINATION"
+              : "WAYPOINT";
+      return `<div class="stop ${i === stops.length - 1 && i > 0 ? "end" : ""}"><span class="pin"></span><div class="stopinfo"><div class="stopname">${esc(s.name)}</div><div class="stopmeta">${role} · ${esc(position)}</div></div>${i > 0 ? `<button class="remove" title="Remove waypoint" data-remove="${i}">×</button>` : ""}</div>`;
+    })
+    .join("");
+  let positioned = stops.filter(
+    (s) => Number.isFinite(s.lat) && Number.isFinite(s.lon),
+  );
+  if (fitMap && positioned.length >= 2) {
+    let bounds = L.latLngBounds(positioned.map((s) => [s.lat, s.lon]));
+    map.fitBounds(bounds.pad(0.35), { animate: false });
+  }
+}
+function clearRoute(preserveNavigation = false) {
+  if (!preserveNavigation) stopNavigation(false);
+  if (routeLayer) {
+    map.removeLayer(routeLayer);
+    routeLayer = null;
+  }
+  if (routeCoreLayer) {
+    map.removeLayer(routeCoreLayer);
+    routeCoreLayer = null;
+  }
+  routeData = null;
+  navSteps = [];
+  $("#distance").textContent = "—";
+  $("#duration").textContent = "—";
+  $("#turns").textContent = "—";
+  $("#steps").innerHTML =
+    '<div style="font-size:10px;color:var(--muted);padding:12px 2px">Your turn-by-turn directions will appear here.</div>';
+  $("#stepBadge").textContent = "Add a waypoint to build a route";
+  $("#simulateBtn").disabled = true;
+}
+function removeStop(i) {
+  if (editingLocked()) return notify("End navigation to edit stops.");
+  if (i === 0)
+    return notify("The route always starts from your current location.");
+  stops.splice(i, 1);
+  draw(false);
+  scheduleRouteBuild();
+}
+window.removeStop = removeStop;
+$("#stoplist").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-remove]");
+  if (b) removeStop(Number(b.dataset.remove));
+});
+// Leaflet stops click propagation inside popups, so bind when one opens.
+map.on("popupopen", (e) => {
+  const b = e.popup.getElement()?.querySelector("[data-remove]");
+  if (b)
+    b.addEventListener("click", () => removeStop(Number(b.dataset.remove)));
+});
+
+// Route options (ORS avoid_features), remembered between visits.
+const ROUTE_OPTS_KEY = "rideflow-route-options";
+const routeOptions = { highways: false, tollways: false, ferries: false };
+try {
+  Object.assign(
+    routeOptions,
+    JSON.parse(localStorage.getItem(ROUTE_OPTS_KEY) || "{}"),
+  );
+} catch {}
+[
+  ["highways", "#avoidHighways"],
+  ["tollways", "#avoidTollways"],
+  ["ferries", "#avoidFerries"],
+].forEach(([key, id]) => {
+  const el = $(id);
+  el.checked = Boolean(routeOptions[key]);
+  el.addEventListener("change", () => {
+    if (editingLocked()) {
+      el.checked = Boolean(routeOptions[key]);
+      return notify("End navigation to change route options.");
+    }
+    routeOptions[key] = el.checked;
+    try {
+      localStorage.setItem(ROUTE_OPTS_KEY, JSON.stringify(routeOptions));
+    } catch {}
+    if (stops.length > 1) scheduleRouteBuild();
+  });
+});
+function fixStartLocation(pos) {
+  if (startLocationLocked || startMode !== "current") return false;
+  const lat = pos.coords.latitude,
+    lon = pos.coords.longitude;
+  startLocationLocked = true;
+  stops[0] = {
+    ...stops[0],
+    name: "My location",
+    lat,
+    lon,
+    type: "start",
+    pending: false,
+  };
+  draw(false);
+  return true;
+}
+function scheduleRouteBuild() {
+  if (routeBuildTimer) clearTimeout(routeBuildTimer);
+  const serial = ++routeBuildSerial;
+  clearRoute();
+  if (stops.length < 2) {
+    $("#navigateBtn").disabled = false;
+    $("#simulateBtn").disabled = true;
+    return;
+  }
+  if (startMode === "address" && !startLocationLocked) {
+    $("#stepBadge").textContent = "Enter a starting address";
+    $("#navigateBtn").disabled = true;
+    $("#simulateBtn").disabled = true;
+    return;
+  }
+  $("#stepBadge").textContent = "Calculating route…";
+  $("#navigateBtn").disabled = true;
+  $("#simulateBtn").disabled = true;
+  routeBuildTimer = setTimeout(() => {
+    routeBuildTimer = null;
+    buildRoute({ serial });
+  }, 300);
+}
+map.on("click", (e) => {
+  if (editingLocked()) return;
+  const p = e.latlng;
+  stops.push({
+    name: "Map waypoint",
+    lat: p.lat,
+    lon: p.lng,
+    type: "waypoint",
+  });
+  draw(false);
+  scheduleRouteBuild();
+  notify("Waypoint added · route recalculating");
+});
+function placeFromFeature(f) {
+  const p = f.properties || {},
+    coords = f.geometry?.coordinates || [];
+  if (coords.length < 2) return null;
+  const streetAddress = [p.housenumber, p.street].filter(Boolean).join(" "),
+    primary =
+      p.name ||
+      p.label ||
+      streetAddress ||
+      p.locality ||
+      p.city ||
+      p.town ||
+      "Place",
+    detail = [
+      streetAddress && p.name ? streetAddress : null,
+      p.postalcode || p.postcode,
+      p.locality ||
+        p.city ||
+        p.town ||
+        p.village ||
+        p.neighbourhood ||
+        p.district,
+      p.region || p.state,
+      p.country,
+    ]
+      .filter((v, i, a) => v && v !== primary && a.indexOf(v) === i)
+      .join(", "),
+    label = p.label || [primary, detail].filter(Boolean).join(", ");
+  return {
+    name: primary,
+    label,
+    lat: +coords[1],
+    lon: +coords[0],
+    type: "waypoint",
+  };
+}
+async function requestPlaceSearch(path, q, center, signal) {
+  const u = new URL(`${ORS_PROXY}${path}`);
+  u.searchParams.set("text", q);
+  u.searchParams.set("size", "8");
+  u.searchParams.set("focus.point.lat", center.lat);
+  u.searchParams.set("focus.point.lon", center.lng);
+  u.searchParams.set("boundary.country", "FI");
+  u.searchParams.set("lang", "fi");
+  const r = await fetch(u, {
+      signal,
+      headers: { Accept: "application/geo+json, application/json" },
+    }),
+    raw = await r.text();
+  let body = null;
+  try {
+    body = raw ? JSON.parse(raw) : null;
+  } catch {}
+  if (!r.ok) {
+    const detail = body?.error?.message || body?.message || "";
+    const message =
+      raw.trim() === "Worker"
+        ? "The Cloudflare Worker does not forward place-search requests yet. Deploy the updated Worker with /geocode/autocomplete and /geocode/search enabled."
+        : detail ||
+          `Place search is unavailable through the ORS proxy (HTTP ${r.status}).`;
+    const e = Error(message);
+    e.status = r.status;
+    throw e;
+  }
+  if (!body || typeof body !== "object") {
+    const e = Error(
+      raw.trim() === "Worker"
+        ? "The Cloudflare Worker does not forward place-search requests yet. Deploy the updated Worker with /geocode/autocomplete and /geocode/search enabled."
+        : "The ORS proxy returned a non-JSON place-search response.",
+    );
+    e.status = r.status;
+    throw e;
+  }
+  return body;
+}
+async function searchPlaces(q, signal) {
+  const center = Number.isFinite(stops[0]?.lat)
+    ? { lat: stops[0].lat, lng: stops[0].lon }
+    : map.getCenter();
+  let data;
+  try {
+    data = await requestPlaceSearch("/geocode/autocomplete", q, center, signal);
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    if (![404, 405, 501].includes(e.status)) throw e;
+    data = await requestPlaceSearch("/geocode/search", q, center, signal);
+  }
+  let features = data.features || [];
+  if (!features.length) {
+    data = await requestPlaceSearch("/geocode/search", q, center, signal);
+    features = data.features || [];
+  }
+  return features
+    .map(placeFromFeature)
+    .filter((p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+}
+function hideStartSuggestions() {
+  const box = $("#startSuggestions");
+  box.hidden = true;
+  box.innerHTML = "";
+  $("#startAddress").setAttribute("aria-expanded", "false");
+}
+function renderStartSuggestions(items, note = "") {
+  const box = $("#startSuggestions");
+  if (note) {
+    box.innerHTML = '<div class="suggestion-note">' + esc(note) + "</div>";
+    box.hidden = false;
+    $("#startAddress").setAttribute("aria-expanded", "true");
+    return;
+  }
+  if (!items.length) {
+    box.innerHTML =
+      '<div class="suggestion-note">No matches yet. Try a place name or street address.</div>';
+    box.hidden = false;
+    $("#startAddress").setAttribute("aria-expanded", "true");
+    return;
+  }
+  box.innerHTML =
+    items
+      .map(
+        (p, i) =>
+          '<button type="button" class="suggestion" role="option" aria-selected="' +
+          (i === startSuggestIndex) +
+          '" data-start-suggestion-index="' +
+          i +
+          '"><span class="suggestionname">' +
+          esc(p.name) +
+          '</span><span class="suggestiondetail">' +
+          esc(p.label) +
+          "</span></button>",
+      )
+      .join("") +
+    '<div class="suggestion-source">Place search · © OpenStreetMap</div>';
+  box.hidden = false;
+  $("#startAddress").setAttribute("aria-expanded", "true");
+}
+function chooseStartAddress(place) {
+  if (editingLocked()) return notify("End navigation to change the start.");
+  if (startSuggestTimer) {
+    clearTimeout(startSuggestTimer);
+    startSuggestTimer = null;
+  }
+  if (startSearchController) {
+    startSearchController.abort();
+    startSearchController = null;
+  }
+  startMode = "address";
+  startLocationLocked = true;
+  stops[0] = {
+    ...place,
+    name: place.label || place.name,
+    type: "start",
+    pending: false,
+  };
+  $("#startMode").value = "address";
+  $("#startAddress").value = place.label || place.name;
+  startSuggestions = [];
+  startSuggestIndex = -1;
+  startSuggestQuery = "";
+  hideStartSuggestions();
+  draw(false);
+  scheduleRouteBuild();
+  notify("Starting address set · route recalculating");
+}
+async function resolveStartAddress() {
+  const q = $("#startAddress").value.trim();
+  if (!q) return;
+  try {
+    let place =
+      startSuggestQuery === q && startSuggestions.length
+        ? startSuggestions[startSuggestIndex >= 0 ? startSuggestIndex : 0]
+        : null;
+    if (!place) {
+      if (startSearchController) {
+        startSearchController.abort();
+        startSearchController = null;
+      }
+      const controller = new AbortController();
+      startSearchController = controller;
+      const matches = await searchPlaces(q, controller.signal);
+      if ($("#startAddress").value.trim() !== q) return;
+      place = matches[0];
+    }
+    if (!place) throw Error("No matching starting address found");
+    chooseStartAddress(place);
+  } catch (e) {
+    if (e.name !== "AbortError") renderStartSuggestions([], e.message);
+  }
+}
+const startAddressInput = $("#startAddress");
+startAddressInput.addEventListener("input", () => {
+  const q = startAddressInput.value.trim();
+  startSuggestions = [];
+  startSuggestIndex = -1;
+  startSuggestQuery = q;
+  if (startSuggestTimer) clearTimeout(startSuggestTimer);
+  if (startSearchController) {
+    startSearchController.abort();
+    startSearchController = null;
+  }
+  if (q.length < 3) {
+    hideStartSuggestions();
+    return;
+  }
+  renderStartSuggestions([], "Searching places…");
+  startSuggestTimer = setTimeout(async () => {
+    const controller = new AbortController();
+    startSearchController = controller;
+    try {
+      const results = await searchPlaces(q, controller.signal);
+      if (startAddressInput.value.trim() !== q) return;
+      if (startSearchController === controller) startSearchController = null;
+      startSuggestions = results;
+      startSuggestIndex = -1;
+      renderStartSuggestions(results);
+    } catch (e) {
+      if (e.name !== "AbortError" && startAddressInput.value.trim() === q)
+        renderStartSuggestions([], e.message);
+      if (startSearchController === controller) startSearchController = null;
+    }
+  }, 400);
+});
+$("#startSuggestions").addEventListener("mousedown", (e) => e.preventDefault());
+$("#startSuggestions").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-start-suggestion-index]");
+  if (!b) return;
+  const place = startSuggestions[Number(b.dataset.startSuggestionIndex)];
+  if (place) chooseStartAddress(place);
+});
+startAddressInput.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" && startSuggestions.length) {
+    e.preventDefault();
+    startSuggestIndex = Math.min(
+      startSuggestIndex + 1,
+      startSuggestions.length - 1,
+    );
+    renderStartSuggestions(startSuggestions);
+  } else if (e.key === "ArrowUp" && startSuggestions.length) {
+    e.preventDefault();
+    startSuggestIndex = Math.max(startSuggestIndex - 1, 0);
+    renderStartSuggestions(startSuggestions);
+  } else if (e.key === "Escape") {
+    hideStartSuggestions();
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    if (startSuggestions.length)
+      chooseStartAddress(
+        startSuggestions[startSuggestIndex >= 0 ? startSuggestIndex : 0],
+      );
+    else resolveStartAddress();
+  }
+});
+startAddressInput.addEventListener("focus", () => {
+  if (startSuggestions.length) renderStartSuggestions(startSuggestions);
+});
+startAddressInput.addEventListener("blur", () =>
+  setTimeout(() => hideStartSuggestions(), 150),
+);
+$("#startMode").addEventListener("change", () => {
+  if (editingLocked()) {
+    $("#startMode").value = startMode;
+    return notify("End navigation to change the start.");
+  }
+  startMode = $("#startMode").value;
+  startLocationLocked = false;
+  if (startSuggestTimer) {
+    clearTimeout(startSuggestTimer);
+    startSuggestTimer = null;
+  }
+  if (startSearchController) {
+    startSearchController.abort();
+    startSearchController = null;
+  }
+  startSuggestions = [];
+  startSuggestIndex = -1;
+  hideStartSuggestions();
+  if (startMode === "address") {
+    stops[0] = {
+      name: "Starting address",
+      lat: NaN,
+      lon: NaN,
+      type: "start",
+      pending: true,
+    };
+    $("#startAddressRow").hidden = false;
+    $("#startAddress").value = "";
+    draw(false);
+    scheduleRouteBuild();
+    $("#startAddress").focus();
+  } else {
+    $("#startAddressRow").hidden = true;
+    stops[0] = {
+      name: "Current location",
+      lat: NaN,
+      lon: NaN,
+      type: "start",
+      pending: true,
+    };
+    draw(false);
+    scheduleRouteBuild();
+  }
+});
+function hideAddressSuggestions() {
+  const box = $("#addressSuggestions");
+  box.hidden = true;
+  box.innerHTML = "";
+  $("#address").setAttribute("aria-expanded", "false");
+}
+function renderAddressSuggestions(items, note = "") {
+  const box = $("#addressSuggestions");
+  if (note) {
+    box.innerHTML = `<div class="suggestion-note">${esc(note)}</div>`;
+    box.hidden = false;
+    $("#address").setAttribute("aria-expanded", "true");
+    return;
+  }
+  if (!items.length) {
+    box.innerHTML =
+      '<div class="suggestion-note">No matches yet. Try a place name or street address.</div>';
+    box.hidden = false;
+    $("#address").setAttribute("aria-expanded", "true");
+    return;
+  }
+  box.innerHTML =
+    items
+      .map(
+        (p, i) =>
+          `<button type="button" class="suggestion" role="option" aria-selected="${i === suggestionIndex}" data-suggestion-index="${i}"><span class="suggestionname">${esc(p.name)}</span><span class="suggestiondetail">${esc(p.label)}</span></button>`,
+      )
+      .join("") +
+    '<div class="suggestion-source">Place search · © OpenStreetMap</div>';
+  box.hidden = false;
+  $("#address").setAttribute("aria-expanded", "true");
+}
+function addWaypoint(place) {
+  if (editingLocked()) return notify("End navigation to add stops.");
+  if (suggestTimer) {
+    clearTimeout(suggestTimer);
+    suggestTimer = null;
+  }
+  if (searchController) {
+    searchController.abort();
+    searchController = null;
+  }
+  stops.push({ ...place, name: place.label || place.name, type: "waypoint" });
+  $("#address").value = "";
+  suggestions = [];
+  suggestionIndex = -1;
+  suggestionQuery = "";
+  hideAddressSuggestions();
+  draw(false);
+  scheduleRouteBuild();
+  notify("Address added · route recalculating");
+}
+async function addAddress() {
+  const q = $("#address").value.trim();
+  if (!q) return;
+  $("#addAddress").disabled = true;
+  if (suggestTimer) {
+    clearTimeout(suggestTimer);
+    suggestTimer = null;
+  }
+  if (searchController) {
+    searchController.abort();
+    searchController = null;
+  }
+  try {
+    let place =
+      suggestionQuery === q && suggestions.length
+        ? suggestions[suggestionIndex >= 0 ? suggestionIndex : 0]
+        : null;
+    if (!place) {
+      const controller = new AbortController();
+      searchController = controller;
+      const matches = await searchPlaces(q, controller.signal);
+      if ($("#address").value.trim() !== q) return;
+      place = matches[0];
+    }
+    if (!place) throw Error("No matching address found");
+    addWaypoint(place);
+  } catch (e) {
+    if (e.name !== "AbortError") {
+      renderAddressSuggestions([], e.message);
+      notify(e.message);
+    }
+  } finally {
+    $("#addAddress").disabled = false;
+  }
+}
+const addressInput = $("#address");
+addressInput.addEventListener("input", () => {
+  let q = addressInput.value.trim();
+  suggestions = [];
+  suggestionIndex = -1;
+  suggestionQuery = q;
+  if (suggestTimer) clearTimeout(suggestTimer);
+  if (searchController) {
+    searchController.abort();
+    searchController = null;
+  }
+  if (q.length < 3) {
+    hideAddressSuggestions();
+    return;
+  }
+  renderAddressSuggestions([], "Searching places…");
+  suggestTimer = setTimeout(async () => {
+    const controller = new AbortController();
+    searchController = controller;
+    try {
+      const results = await searchPlaces(q, controller.signal);
+      if (addressInput.value.trim() !== q) return;
+      if (searchController === controller) searchController = null;
+      suggestions = results;
+      suggestionIndex = -1;
+      renderAddressSuggestions(results);
+    } catch (e) {
+      if (e.name !== "AbortError" && addressInput.value.trim() === q)
+        renderAddressSuggestions([], e.message);
+      if (searchController === controller) searchController = null;
+    }
+  }, 400);
+});
+$("#addressSuggestions").addEventListener("mousedown", (e) =>
+  e.preventDefault(),
+);
+$("#addressSuggestions").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-suggestion-index]");
+  if (!b) return;
+  const place = suggestions[Number(b.dataset.suggestionIndex)];
+  if (place) addWaypoint(place);
+});
+addressInput.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" && suggestions.length) {
+    e.preventDefault();
+    suggestionIndex = Math.min(suggestionIndex + 1, suggestions.length - 1);
+    renderAddressSuggestions(suggestions);
+  } else if (e.key === "ArrowUp" && suggestions.length) {
+    e.preventDefault();
+    suggestionIndex = Math.max(suggestionIndex - 1, 0);
+    renderAddressSuggestions(suggestions);
+  } else if (e.key === "Escape") {
+    hideAddressSuggestions();
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    if (suggestions.length)
+      addWaypoint(suggestions[suggestionIndex >= 0 ? suggestionIndex : 0]);
+    else addAddress();
+  }
+});
+addressInput.addEventListener("focus", () => {
+  if (suggestions.length) renderAddressSuggestions(suggestions);
+});
+addressInput.addEventListener("blur", () =>
+  setTimeout(() => hideAddressSuggestions(), 150),
+);
+$("#addAddress").onclick = addAddress;
+function parseGPX(txt) {
+  if (editingLocked())
+    throw Error("End navigation before importing a GPX file.");
+  let xml = new DOMParser().parseFromString(txt, "application/xml");
+  if (xml.querySelector("parsererror"))
+    throw Error("This GPX file could not be read.");
+  let pts = [...xml.querySelectorAll("trkpt,rtept,wpt")]
+    .map((p) => ({
+      lat: +p.getAttribute("lat"),
+      lon: +p.getAttribute("lon"),
+      name: p.querySelector("name")?.textContent?.trim() || "",
+    }))
+    .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  if (pts.length < 2)
+    throw Error("GPX needs at least two track or route points.");
+  const sampled = sampleGpxPoints(pts);
+  stops = [
+    { ...stops[0] },
+    ...sampled.map((p, i) => ({
+      ...p,
+      name: p.name || "GPX point " + (i + 1),
+      type: i === sampled.length - 1 ? "end" : "waypoint",
+    })),
+  ];
+  draw(false);
+  scheduleRouteBuild();
+  $("#mapstatus").textContent = "· GPX WAYPOINTS LOADED";
+  notify(`${pts.length} GPX points loaded · ${stops.length} route stops`);
+}
+$("#gpxBtn").onclick = () => $("#gpxFile").click();
+$("#gpxFile").onchange = async (e) => {
+  let f = e.target.files[0];
+  if (!f) return;
+  try {
+    parseGPX(await f.text());
+  } catch (err) {
+    notify(err.message);
+  }
+  e.target.value = "";
+};
+async function requestRoute(stopList) {
+  const body = {
+    coordinates: stopList.map((s) => [s.lon, s.lat]),
+    instructions: true,
+    language: "en",
+    units: "km",
+    geometry_simplify: true,
+  };
+  const avoid = avoidFeatures(routeOptions);
+  if (avoid.length) body.options = { avoid_features: avoid };
+  const response = await fetch(
+    `${ORS_PROXY}/v2/directions/driving-car/geojson`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/geo+json, application/json",
+      },
+      body: JSON.stringify(body),
+    },
+  );
+  const raw = await response.text();
+  let data = null;
+  try {
+    data = raw ? JSON.parse(raw) : null;
+  } catch {}
+  if (!response.ok || !data)
+    throw Error(
+      data?.error?.message ||
+        data?.message ||
+        `Routing request failed (HTTP ${response.status}).`,
+    );
+  const f = data.features?.[0];
+  if (!f || !f.properties) throw Error("No drivable route returned.");
+  return data;
+}
+function applyRoute(data, { fit = true } = {}) {
+  const f = data.features[0],
+    prop = f.properties;
+  if (routeLayer) map.removeLayer(routeLayer);
+  if (routeCoreLayer) map.removeLayer(routeCoreLayer);
+  routeData = data;
+  routeLayer = L.geoJSON(f, {
+    style: {
+      color: "#152018",
+      weight: 9,
+      opacity: 0.18,
+      lineCap: "round",
+      lineJoin: "round",
+    },
+  }).addTo(map);
+  routeCoreLayer = L.geoJSON(f, {
+    style: {
+      color: "#0784FF",
+      weight: 5,
+      opacity: 0.98,
+      lineCap: "round",
+      lineJoin: "round",
+    },
+  }).addTo(map);
+  if (fit)
+    map.fitBounds(routeCoreLayer.getBounds().pad(0.18), { animate: false });
+  const dist = prop.summary.distance,
+    time = prop.summary.duration;
+  $("#distance").textContent =
+    dist >= 100 ? `${Math.round(dist)} km` : `${dist.toFixed(1)} km`;
+  $("#duration").textContent = formatTime(time);
+  const steps = (prop.segments || []).flatMap((x) => x.steps || []);
+  $("#turns").textContent = steps.length;
+  $("#stepBadge").textContent = `${steps.length} DIRECTIONS`;
+  navSteps = steps;
+  $("#steps").innerHTML = steps
+    .map(
+      (s, i) =>
+        `<div class="step" id="routeStep${i}"><span class="stepicon">${stepIcon(s.type)}</span><span class="steptext">${esc(s.instruction)}</span><span class="steptime">${s.distance >= 1 ? `${s.distance.toFixed(1)} km` : `${Math.round(s.distance * 1000)} m`}</span></div>`,
+    )
+    .join("");
+  $("#mapstatus").textContent =
+    `· ${stops.length} STOPS · ${dist.toFixed(0)} KM`;
+}
+async function buildRoute({
+  startNavigation = false,
+  serial = ++routeBuildSerial,
+} = {}) {
+  clearRoute(startNavigation);
+  if (stops.length < 2) {
+    $("#navigateBtn").disabled = false;
+    if (startNavigation) {
+      navStarting = false;
+      releaseScreenWakeLock();
+      exitAndroidFullscreen();
+      $("#navBanner").hidden = true;
+    }
+    return notify("Add a waypoint to build a route.");
+  }
+  if (startMode === "address" && !startLocationLocked) {
+    $("#navigateBtn").disabled = true;
+    $("#simulateBtn").disabled = true;
+    if (startNavigation) {
+      navStarting = false;
+      releaseScreenWakeLock();
+      exitAndroidFullscreen();
+      $("#navBanner").hidden = true;
+    }
+    return notify("Choose a starting address first.");
+  }
+  $("#navigateBtn").disabled = true;
+  try {
+    let p = null;
+    if (!startLocationLocked) p = await getCurrentPosition();
+    if (serial !== routeBuildSerial) return;
+    if (p) {
+      fixStartLocation(p);
+      updatePositionMarker(
+        p.coords.latitude,
+        p.coords.longitude,
+        p.coords.heading,
+        p.coords.speed,
+      );
+    }
+    draw(false);
+    if (startNavigation || p)
+      map.setView([stops[0].lat, stops[0].lon], 15, { animate: false });
+    if (startNavigation) {
+      $("#navInstruction").textContent = "Finding your route…";
+      $("#navDistance").textContent = "Connecting to route service";
+    }
+    const data = await requestRoute(stops);
+    if (serial !== routeBuildSerial) return;
+    applyRoute(data, { fit: !startNavigation });
+    notify("Route ready · ride safe");
+    if (startNavigation) startNavigationMode();
+  } catch (e) {
+    if (serial === routeBuildSerial) {
+      notify(e.message);
+      if (startNavigation) {
+        navStarting = false;
+        releaseScreenWakeLock();
+        exitAndroidFullscreen();
+        $("#navBanner").hidden = true;
+        $("#navInstruction").textContent = "Navigation not started";
+        $("#navDistance").textContent = "Open the menu to retry";
+        $("#navArrow").textContent = "!";
+      }
+    }
+  } finally {
+    if (serial === routeBuildSerial) {
+      $("#navigateBtn").disabled = false;
+      $("#simulateBtn").disabled = false;
+    }
+  }
+}
+$("#navigateBtn").onclick = () => {
+  if (stops.length < 2)
+    return notify("Add an address or tap the map to add a waypoint.");
+  stopNavigation(false, true);
+  enterAndroidFullscreen();
+  navStarting = true;
+  closePlanner();
+  $("#navBanner").hidden = false;
+  $("#navArrow").textContent = "…";
+  $("#navInstruction").textContent = "Getting your location…";
+  $("#navDistance").textContent = "Preparing your ride";
+  $("#mapstatus").textContent = "· STARTING NAVIGATION";
+  requestScreenWakeLock();
+  buildRoute({ startNavigation: true });
+};
+function getCurrentPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation)
+      return reject(Error("Location is not available in this browser."));
+    navigator.geolocation.getCurrentPosition(
+      resolve,
+      (err) =>
+        reject(
+          Error(
+            err.code === 1
+              ? "Allow location access to navigate."
+              : "Could not get your location. Check GPS and try again.",
+          ),
+        ),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  });
+}
+$("#locBtn").onclick = async () => {
+  try {
+    let p = await getCurrentPosition();
+    const wasLocked = startLocationLocked;
+    fixStartLocation(p);
+    updatePositionMarker(
+      p.coords.latitude,
+      p.coords.longitude,
+      p.coords.heading,
+      p.coords.speed,
+    );
+    if (!wasLocked && stops.length > 1) scheduleRouteBuild();
+    else
+      map.setView([p.coords.latitude, p.coords.longitude], 15, {
+        animate: false,
+      });
+    notify(
+      wasLocked
+        ? "Located you · start waypoint remains fixed"
+        : "Start waypoint fixed at first GPS location",
+    );
+  } catch (e) {
+    notify(e.message);
+  }
+};
+getCurrentPosition()
+  .then((p) => {
+    if (navActive || startMode !== "current") return;
+    fixStartLocation(p);
+    updatePositionMarker(
+      p.coords.latitude,
+      p.coords.longitude,
+      p.coords.heading,
+      p.coords.speed,
+    );
+    map.setView([p.coords.latitude, p.coords.longitude], 15, {
+      animate: false,
+    });
+  })
+  .catch(() => {});
+function speak(text) {
+  if (navMuted || !("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  let u = new SpeechSynthesisUtterance(text);
+  u.lang = "en-US";
+  u.rate = 1.02;
+  u.volume = 1;
+  speechSynthesis.speak(u);
+}
+function startNavigationMode({ simulate = false } = {}) {
+  if (!routeData || !navSteps.length)
+    return notify("Build a route before navigating.");
+  if (!simulate && !navigator.geolocation)
+    return notify("Location is not available in this browser.");
+  navStarting = false;
+  navActive = true;
+  document.body.classList.add("navigation-active");
+  requestScreenWakeLock();
+  navBaseZoom = Math.min(Math.max(map.getZoom(), 15) + 1, 19);
+  navProgrammaticZoom = null;
+  window.lastFix = null;
+  window.lastMapHeading = null;
+  const coords = prepareNavProgress();
+  $("#navBanner").hidden = false;
+  $("#mapstatus").textContent = simulate
+    ? "· SIMULATING AT 60 KM/H"
+    : "· NAVIGATION ACTIVE";
+  $("#navigateBtn").textContent = simulate
+    ? "Simulation running"
+    : "Navigation active";
+  speak("Navigation started. " + turnInstruction(navSteps[0]));
+  if (simulate) {
+    simulationActive = true;
+    $("#simulateBtn").textContent = "Stop simulation";
+    simulationDistance = 0;
+    simulationLastTime = 0;
+    const tick = () => {
+      if (!simulationActive) return;
+      const now = performance.now(),
+        routeLength = routeCumulative[routeCumulative.length - 1] || 0;
+      if (simulationLastTime)
+        simulationDistance +=
+          Math.max(0, now - simulationLastTime) * (60 / 3600);
+      simulationLastTime = now;
+      const distance = Math.min(simulationDistance, routeLength);
+      let i = 0;
+      while (
+        i < routeCumulative.length - 2 &&
+        routeCumulative[i + 1] < distance
+      )
+        i++;
+      const a = coords[i],
+        b = coords[Math.min(i + 1, coords.length - 1)],
+        segmentLength = Math.max(
+          0.001,
+          routeCumulative[Math.min(i + 1, routeCumulative.length - 1)] -
+            routeCumulative[i],
+        ),
+        fraction = Math.max(
+          0,
+          Math.min(1, (distance - routeCumulative[i]) / segmentLength),
+        ),
+        latitude = a[1] + (b[1] - a[1]) * fraction,
+        longitude = a[0] + (b[0] - a[0]) * fraction,
+        heading = bearingDegrees(a, b);
+      onNavPosition({
+        coords: { latitude, longitude, heading, speed: 60 / 3.6, accuracy: 4 },
+        timestamp: Date.now(),
+      });
+      if (distance >= routeLength) {
+        clearInterval(simulationTimer);
+        simulationTimer = null;
+        simulationFinishTimer = setTimeout(() => {
+          if (!simulationActive) return;
+          simulationActive = false;
+          stopNavigation(false);
+          notify("Route simulation finished");
+        }, 1000);
+      }
+    };
+    tick();
+    if (simulationActive) simulationTimer = setInterval(tick, 1000);
+  } else {
+    if (navWatchId !== null) navigator.geolocation.clearWatch(navWatchId);
+    navWatchId = navigator.geolocation.watchPosition(
+      onNavPosition,
+      (err) =>
+        notify(
+          err.code === 1
+            ? "Location permission is needed for navigation."
+            : "GPS signal lost. Waiting for location…",
+        ),
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
+    );
+  }
+  if (navigator.vibrate) navigator.vibrate(80);
+}
+async function enterAndroidFullscreen() {
+  if (!/Android/i.test(navigator.userAgent) || document.fullscreenElement)
+    return;
+  if (!document.documentElement.requestFullscreen) {
+    notify("Fullscreen is not supported by this browser.");
+    return;
+  }
+  try {
+    await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+    androidFullscreenActive = true;
+  } catch (e) {
+    notify(
+      "Fullscreen could not be enabled. Check browser permissions and try again.",
+    );
+  }
+}
+function exitAndroidFullscreen() {
+  if (!androidFullscreenActive) return;
+  androidFullscreenActive = false;
+  if (document.fullscreenElement && document.exitFullscreen)
+    document.exitFullscreen().catch(() => {});
+}
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement) androidFullscreenActive = false;
+  scheduleMapResize();
+  setTimeout(scheduleMapResize, 250);
+});
+async function requestScreenWakeLock() {
+  if ((!navActive && !navStarting) || document.visibilityState !== "visible")
+    return;
+  if (!("wakeLock" in navigator)) {
+    showWakeStatus(
+      false,
+      "Screen may sleep · browser does not support keep-awake",
+    );
+    return;
+  }
+  if ((wakeLockSentinel && !wakeLockSentinel.released) || wakeLockPending)
+    return;
+  wakeLockPending = true;
+  try {
+    const sentinel = await navigator.wakeLock.request("screen");
+    if (
+      (!navActive && !navStarting) ||
+      document.visibilityState !== "visible"
+    ) {
+      await sentinel.release();
+      return;
+    }
+    wakeLockSentinel = sentinel;
+    showWakeStatus(true, "Screen will stay on during navigation");
+    sentinel.addEventListener(
+      "release",
+      () => {
+        if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+        if (navActive && document.visibilityState === "visible")
+          requestScreenWakeLock();
+      },
+      { once: true },
+    );
+  } catch (e) {
+    wakeLockSentinel = null;
+    showWakeStatus(false, "Screen may sleep · keep-awake request was blocked");
+  } finally {
+    wakeLockPending = false;
+  }
+}
+function showWakeStatus(active, title) {
+  const badge = $("#wakeBadge");
+  badge.hidden = false;
+  badge.classList.toggle("failed", !active);
+  badge.textContent = active ? "SCREEN AWAKE" : "SCREEN MAY SLEEP";
+  badge.title = title;
+}
+function releaseScreenWakeLock() {
+  if (wakeLockSentinel) {
+    const held = wakeLockSentinel;
+    wakeLockSentinel = null;
+    held.release().catch(() => {});
+  }
+  $("#wakeBadge").hidden = true;
+}
+document.addEventListener("visibilitychange", () => {
+  if ((navActive || navStarting) && document.visibilityState === "visible")
+    requestScreenWakeLock();
+});
+function updatePositionMarker(lat, lon, heading, speed) {
+  const speedKmh = Number(speed);
+  $("#currentSpeed").textContent =
+    Number.isFinite(speedKmh) && speedKmh >= 0
+      ? String(Math.round(speedKmh * 3.6))
+      : "—";
+  let previousFix = window.lastFix,
+    direction = window.lastMapHeading ?? 0,
+    moved = previousFix ? haversine(previousFix, [lon, lat]) : 0;
+  if (
+    heading != null &&
+    Number.isFinite(Number(heading)) &&
+    Number(speed) >= 1.5
+  )
+    direction = Number(heading);
+  else if (previousFix && moved >= 8)
+    direction = bearingDegrees(previousFix, [lon, lat]);
+  let icon =
+    window.riderIcon ||
+    (window.riderIcon = L.divIcon({
+      className: "location-icon-wrap",
+      html: '<div class="location-arrow"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 2 44 45 24 35 4 45Z" fill="#287be0" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M24 8 38 38 24 31Z" fill="#78b6ff"/></svg></div>',
+      iconSize: [44, 44],
+      iconAnchor: [22, 22],
+    }));
+  if (!window.riderMarker) {
+    window.riderMarker = L.marker([lat, lon], {
+      icon: icon,
+      keyboard: false,
+      zIndexOffset: 1000,
+    }).addTo(map);
+    window.riderMarker.bindTooltip("Your current location", {
+      direction: "top",
+      offset: [0, -18],
+    });
+  } else {
+    const marker = window.riderMarker,
+      from = marker.getLatLng(),
+      started = performance.now(),
+      duration = 900;
+    if (window.riderAnimationFrame)
+      cancelAnimationFrame(window.riderAnimationFrame);
+    const animate = (now) => {
+      const t = Math.min(1, (now - started) / duration),
+        eased = t * t * (3 - 2 * t);
+      marker.setLatLng([
+        from.lat + (lat - from.lat) * eased,
+        from.lng + (lon - from.lng) * eased,
+      ]);
+      if (t < 1) window.riderAnimationFrame = requestAnimationFrame(animate);
+      else window.riderAnimationFrame = null;
+    };
+    window.riderAnimationFrame = requestAnimationFrame(animate);
+  }
+  window.lastFix = [lon, lat];
+  if (navActive && typeof map.setHeading === "function") {
+    let prior = window.lastMapHeading;
+    if (prior == null) {
+      map.setHeading(direction);
+      window.lastMapHeading = direction;
+    } else {
+      let delta = ((direction - prior + 540) % 360) - 180;
+      if (Math.abs(delta) >= 18) {
+        let smoothed = (prior + delta * 0.65 + 360) % 360;
+        map.setHeading(smoothed);
+        window.lastMapHeading = smoothed;
+      }
+    }
+  }
+}
+function onNavPosition(pos) {
+  if (!navActive) return;
+  const lat = pos.coords.latitude,
+    lon = pos.coords.longitude,
+    here = [lon, lat],
+    coords = routeData.features[0].geometry.coordinates,
+    accuracy = Number(pos.coords.accuracy) || 20,
+    speed = Math.max(0, Number(pos.coords.speed) || 0),
+    timestamp = Number(pos.timestamp) || Date.now(),
+    elapsed = lastGpsTimestamp
+      ? Math.max(0.25, Math.min(5, (timestamp - lastGpsTimestamp) / 1000))
+      : 1,
+    expectedAlong = lastRouteAlongMeters + speed * elapsed;
+  const best = snapToRoute(
+    coords,
+    routeCumulative,
+    lat,
+    lon,
+    expectedAlong,
+    lastRouteIndex,
+    lastRouteAlongMeters,
+  );
+  const threshold = Math.max(120, accuracy * 2.5);
+  if (best.along >= lastRouteAlongMeters - 20) {
+    lastRouteAlongMeters = Math.max(lastRouteAlongMeters, best.along);
+    lastRouteIndex = best.index;
+  }
+  lastGpsTimestamp = timestamp;
+  if (best.distance > threshold) {
+    offRouteFixes++;
+    onRouteFixes = 0;
+  } else if (best.distance < threshold * 0.7) {
+    onRouteFixes++;
+    offRouteFixes = 0;
+  } else {
+    offRouteFixes = 0;
+    onRouteFixes = 0;
+  }
+  if (!offRouteActive && offRouteFixes >= 3) {
+    offRouteActive = true;
+    speak("You may be off route. Follow the highlighted route back.");
+    notify("GPS shows you may be off route");
+  } else if (offRouteActive && onRouteFixes >= 2) {
+    offRouteActive = false;
+    offRouteFixes = 0;
+    speak("Back on route.");
+  }
+  if (
+    offRouteActive &&
+    !simulationActive &&
+    !rerouting &&
+    offRouteFixes >= REROUTE_AFTER_FIXES &&
+    Date.now() - lastRerouteAt > REROUTE_COOLDOWN_MS
+  )
+    rerouteFrom(lat, lon);
+  const markerCoordinate = best.distance <= threshold ? best.coordinate : here,
+    routeBearing =
+      best.index < coords.length - 1
+        ? bearingDegrees(coords[best.index], coords[best.index + 1])
+        : pos.coords.heading,
+    displayHeading =
+      best.distance <= threshold ? routeBearing : pos.coords.heading;
+  updatePositionMarker(
+    markerCoordinate[1],
+    markerCoordinate[0],
+    displayHeading,
+    pos.coords.speed,
+  );
+  const along = lastRouteAlongMeters;
+  const routeLength = routeCumulative[routeCumulative.length - 1] || 0;
+  if (arrived || (!offRouteActive && routeLength - along <= ARRIVAL_M)) {
+    if (!arrived) {
+      arrived = true;
+      $("#navArrow").textContent = "🏁";
+      $("#navInstruction").textContent = "You have arrived";
+      $("#navDistance").textContent = "Navigation will end shortly";
+      speak("You have arrived at your destination.");
+      arrivalTimer = setTimeout(() => {
+        arrivalTimer = null;
+        if (navActive && arrived) stopNavigation();
+      }, 6000);
+    }
+    return;
+  }
+  while (
+    navIndex < navSteps.length - 1 &&
+    (navSteps[navIndex]._endMeters || 0) - along < 15
+  )
+    navIndex++;
+  const step = navSteps[navIndex];
+  if (!step) return;
+  // An ORS step's instruction applies where the step STARTS, so the distance
+  // to a turn is measured to its start (not to the end of the road after it).
+  const turnIndex = navSteps.findIndex(
+      (s, i) =>
+        i >= navIndex &&
+        TURN_TYPES.includes(Number(s.type)) &&
+        (s._startMeters || 0) >= along - 15,
+    ),
+    turnStep = turnIndex >= 0 ? navSteps[turnIndex] : null,
+    remaining = turnStep
+      ? Math.max(0, (turnStep._startMeters ?? along) - along)
+      : 0,
+    turnIsClose =
+      Boolean(turnStep) &&
+      (remaining <= 150 || (navZoomedStep >= 0 && remaining <= 400));
+  if (turnIsClose) navZoomedStep = turnIndex;
+  else navZoomedStep = -1;
+  const targetZoom =
+      navZoomedStep === turnIndex && turnStep
+        ? Math.min(navBaseZoom + 2, 19)
+        : navBaseZoom,
+    mapSize = map.getSize(),
+    bannerRect = $("#navBanner").getBoundingClientRect(),
+    safeTop = Math.max(24, Math.min(mapSize.y * 0.35, bannerRect.bottom + 16)),
+    targetY = safeTop + (mapSize.y - safeTop - 18) / 3,
+    metersPerPixel =
+      (156543.03392 * Math.cos((markerCoordinate[1] * Math.PI) / 180)) /
+      Math.pow(2, targetZoom),
+    lookAhead = (targetY - mapSize.y / 2) * metersPerPixel,
+    cameraTarget = offsetCoordinate(
+      markerCoordinate[1],
+      markerCoordinate[0],
+      window.lastMapHeading ?? 0,
+      lookAhead,
+    ),
+    cameraAccuracy = Number(pos.coords.accuracy) || 20,
+    cameraDeadband = Math.max(25, Math.min(45, cameraAccuracy * 0.9));
+  if (Math.abs(map.getZoom() - targetZoom) > 0.01) {
+    navProgrammaticZoom = targetZoom;
+    map.setView(cameraTarget, targetZoom, {
+      animate: true,
+      duration: 0.6,
+      easeLinearity: 0.2,
+    });
+  } else if (map.distance(map.getCenter(), cameraTarget) > cameraDeadband) {
+    map.panTo(cameraTarget, {
+      animate: true,
+      duration: 0.7,
+      easeLinearity: 0.35,
+    });
+  }
+  const active = $("#routeStep" + navIndex);
+  if (active && !active.classList.contains("active")) {
+    document
+      .querySelectorAll(".step.active")
+      .forEach((el) => el.classList.remove("active"));
+    active.classList.add("active");
+    if (!$("#sidebar").classList.contains("menu-hidden"))
+      active.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  $("#navArrow").textContent = turnStep ? getTurnArrow(turnStep.type) : "↑";
+  $("#navInstruction").textContent = turnStep
+    ? turnInstruction(turnStep)
+    : "Continue along the route";
+  $("#navDistance").textContent = turnStep
+    ? remaining > 1000
+      ? (remaining / 1000).toFixed(1) + " km to next turn"
+      : Math.round(remaining) + " m to next turn"
+    : "No more turns";
+  const band = turnStep ? distanceBand(remaining) : "none";
+  if (lastSpokenStep !== turnIndex || lastSpokenBand !== band) {
+    if (turnStep && band !== "far")
+      speak(bandPhrase(band) + ", " + turnInstruction(turnStep));
+    lastSpokenStep = turnIndex;
+    lastSpokenBand = band;
+  }
+  if (offRouteActive)
+    $("#navDistance").textContent =
+      "Off route · " +
+      Math.round(best.distance) +
+      " m from route" +
+      (turnStep ? " · " + Math.round(remaining) + " m to next turn" : "");
+}
+// Resets per-route navigation progress and derives the geometry helpers.
+function prepareNavProgress() {
+  navIndex = 0;
+  navZoomedStep = -1;
+  lastRouteIndex = 0;
+  lastRouteAlongMeters = 0;
+  lastGpsTimestamp = 0;
+  offRouteFixes = 0;
+  onRouteFixes = 0;
+  offRouteActive = false;
+  lastSpokenStep = -1;
+  lastSpokenBand = "";
+  arrived = false;
+  const coords = routeData.features[0].geometry.coordinates;
+  routeCumulative = buildCumulative(coords);
+  annotateStepEnds(navSteps, routeCumulative);
+  return coords;
+}
+// Builds a new route from the rider's current position to the remaining
+// stops. The old route stays active until the new one has arrived, so a
+// failed request never leaves the rider without guidance.
+async function rerouteFrom(lat, lon) {
+  rerouting = true;
+  lastRerouteAt = Date.now();
+  const previous = routeData;
+  notify("Off route · finding a new route");
+  speak("Rerouting.");
+  try {
+    const here = {
+      name: "My location",
+      lat,
+      lon,
+      type: "start",
+      pending: false,
+    };
+    const kept = routeStopsForReroute(
+      stops,
+      previous.features[0].geometry.coordinates,
+      routeCumulative,
+      lastRouteAlongMeters,
+    );
+    const newStops = [here, ...kept];
+    const data = await requestRoute(newStops);
+    if (!navActive || simulationActive || routeData !== previous) return;
+    stops = newStops;
+    startLocationLocked = true;
+    applyRoute(data, { fit: false });
+    draw(false);
+    prepareNavProgress();
+    speak("New route found.");
+    notify("New route ready");
+  } catch (e) {
+    notify("Reroute failed · " + e.message);
+  } finally {
+    rerouting = false;
+  }
+}
+function stopNavigation(showToast = true, keepFullscreen = false) {
+  navActive = false;
+  navStarting = false;
+  arrived = false;
+  rerouting = false;
+  if (arrivalTimer !== null) {
+    clearTimeout(arrivalTimer);
+    arrivalTimer = null;
+  }
+  if (simulationTimer !== null) {
+    clearInterval(simulationTimer);
+    simulationTimer = null;
+  }
+  if (simulationFinishTimer !== null) {
+    clearTimeout(simulationFinishTimer);
+    simulationFinishTimer = null;
+  }
+  simulationActive = false;
+  simulationDistance = 0;
+  simulationLastTime = 0;
+  $("#simulateBtn").textContent = "▶ Simulate route · 60 km/h";
+  document.body.classList.remove("navigation-active");
+  if (navZoomedStep >= 0 && map.getZoom() !== navBaseZoom)
+    map.setZoom(navBaseZoom, { animate: false });
+  navZoomedStep = -1;
+  releaseScreenWakeLock();
+  if (!keepFullscreen) exitAndroidFullscreen();
+  if (typeof map.stopHeadingUp === "function") map.stopHeadingUp();
+  if (typeof map.setBearing === "function") map.setBearing(0);
+  if (navWatchId !== null) {
+    navigator.geolocation.clearWatch(navWatchId);
+    navWatchId = null;
+  }
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  $("#navBanner").hidden = true;
+  $("#mapstatus").textContent = routeData
+    ? `· ${stops.length} STOPS · ${$("#distance").textContent}`
+    : "· TAP MAP TO ADD A STOP";
+  $("#navigateBtn").innerHTML = '<span style="font-size:15px">➤</span>Navigate';
+  if (showToast) notify("Navigation ended");
+}
+$("#stopNavBtn").onclick = () => stopNavigation();
+$("#simulateBtn").onclick = () => {
+  if (simulationActive) {
+    stopNavigation();
+    return;
+  }
+  if (!routeData) return notify("Add a waypoint to build a route.");
+  stopNavigation(false);
+  closePlanner();
+  startNavigationMode({ simulate: true });
+};
+$("#voiceBtn").onclick = () => {
+  navMuted = !navMuted;
+  $("#voiceBtn").textContent = navMuted ? "🔇" : "🔊";
+  $("#voiceBtn").title = navMuted
+    ? "Enable voice prompts"
+    : "Mute voice prompts";
+  if (navMuted && "speechSynthesis" in window) speechSynthesis.cancel();
+  else if (navActive)
+    speak(navSteps[navIndex]?.instruction || "Voice prompts on");
+};
+function setDark(on) {
+  document.body.classList.toggle("dark", on);
+  $("#themeLabel").textContent =
+    `${manualTheme ? "MANUAL" : "AUTO THEME"} · ${on ? "NIGHT" : "DAYLIGHT"}`;
+}
+function autoTheme() {
+  if (manualTheme) return;
+  let dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  setDark(dark);
+}
+$("#themeBtn").onclick = () => {
+  manualTheme = true;
+  setDark(!document.body.classList.contains("dark"));
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener(
+  "change",
+  autoTheme,
+);
+if ("AmbientLightSensor" in window) {
+  try {
+    let sensor = new AmbientLightSensor();
+    sensor.addEventListener("reading", () => {
+      if (!manualTheme) setDark(sensor.illuminance < 40);
+    });
+    sensor.start();
+  } catch (e) {}
+}
+autoTheme();
+function closePlanner() {
+  $("#sidebar").classList.add("menu-hidden");
+  $("#menuBtn").setAttribute("aria-expanded", "false");
+  $("#menuBtn").setAttribute("aria-label", "Open route planner");
+}
+function togglePlanner() {
+  let open = $("#sidebar").classList.toggle("menu-hidden") === false;
+  $("#menuBtn").setAttribute("aria-expanded", String(open));
+  $("#menuBtn").setAttribute(
+    "aria-label",
+    open ? "Close route planner" : "Open route planner",
+  );
+}
+$("#menuBtn").onclick = togglePlanner;
+draw();
+if ("serviceWorker" in navigator && location.protocol.startsWith("http"))
+  navigator.serviceWorker.register("./sw.js").catch(() => {});

@@ -1,0 +1,9 @@
+{
+  "name": "rideflow",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "serve": "npx serve ."
+  }
+}
