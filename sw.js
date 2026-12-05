@@ -1,13 +1,18 @@
 // RIDEFLOW service worker: offline app shell + a capped map-tile cache.
 // Routing and place search always go to the network (never cached).
 // Bump VERSION whenever a shell file changes so clients pick up the update.
-const VERSION = "v5";
+const VERSION = "v6";
 const SHELL_CACHE = `rideflow-shell-${VERSION}`;
 // New name on purpose: older versions stored tiles as opaque responses, and
 // browsers count every opaque response as several MB against the storage
 // quota. Renaming drops that cache on activation (see below).
 const TILE_CACHE = "rideflow-tiles-v2";
 const TILE_HOST = "tile.openstreetmap.de";
+// Tiles the rider downloaded for offline use (js/offline.js). Never trimmed,
+// never deleted by activation, and looked up before the network.
+const OFFLINE_CACHE = "rideflow-offline-v1";
+// Topographic tiles come from the Worker: https://<worker>/tiles/{z}/{x}/{y}.png
+const WORKER_TILE_PATH = /^\/tiles\/\d{1,2}\/\d{1,7}\/\d{1,7}\.png$/;
 const TILE_LIMIT = 600;
 
 const SHELL_FILES = [
@@ -15,6 +20,7 @@ const SHELL_FILES = [
   "./css/app.css",
   "./js/app.js",
   "./js/nav-core.js",
+  "./js/offline.js",
   "./manifest.webmanifest",
   "./assets/rideflow-icon.svg",
   "./assets/rideflow-icon-192.png",
@@ -48,7 +54,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
-      const keep = new Set([SHELL_CACHE, TILE_CACHE]);
+      const keep = new Set([SHELL_CACHE, TILE_CACHE, OFFLINE_CACHE]);
       for (const key of await caches.keys())
         if (!keep.has(key)) await caches.delete(key);
       await self.clients.claim();
@@ -108,8 +114,15 @@ async function staleWhileRevalidate(event, request) {
 // (uncached) from a normal request.
 let tilesCors = true;
 async function tileStrategy(event, request) {
+  // Downloaded offline tiles first. ignoreVary: the cached CORS response says
+  // "Vary: Origin" and the lookup must not depend on the request's headers.
+  const saved = await caches.match(request.url, {
+    cacheName: OFFLINE_CACHE,
+    ignoreVary: true,
+  });
+  if (saved) return saved;
   const cache = await caches.open(TILE_CACHE);
-  const hit = await cache.match(request);
+  const hit = await cache.match(request, { ignoreVary: true });
   if (hit) return hit;
   if (tilesCors) {
     try {
@@ -138,7 +151,9 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  if (url.hostname === TILE_HOST) {
+  const workerTile =
+    url.origin !== self.location.origin && WORKER_TILE_PATH.test(url.pathname);
+  if (url.hostname === TILE_HOST || workerTile) {
     event.respondWith(tileStrategy(event, request));
   } else if (CDN_HOSTS.includes(url.hostname)) {
     event.respondWith(staleWhileRevalidate(event, request));

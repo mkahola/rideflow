@@ -220,23 +220,142 @@ test("Finnish localization: turnInstruction, bandPhrase, speechLocale, and promp
   assert.equal(bandPhrase("now", "fi"), "Nyt");
 
   assert.equal(
-    turnInstruction({ instruction: "Suntaa pohjoiseen", name: "Mannerheimintie" }, "fi"),
+    turnInstruction(
+      { instruction: "Suntaa pohjoiseen", name: "Mannerheimintie" },
+      "fi",
+    ),
     "Suuntaa pohjoiseen tielle Mannerheimintie",
   );
   assert.equal(
-    turnInstruction({ instruction: "Käänny jyrkästi vasemalle tielle", name: "Kehä I" }, "fi"),
+    turnInstruction(
+      { instruction: "Käänny jyrkästi vasemalle tielle", name: "Kehä I" },
+      "fi",
+    ),
     "Käänny jyrkästi vasemmalle tielle Kehä I",
   );
   assert.equal(
-    turnInstruction({ instruction: "Käänny oikealle tielle Turuntie", name: "Turuntie" }, "fi"),
+    turnInstruction(
+      { instruction: "Käänny oikealle tielle Turuntie", name: "Turuntie" },
+      "fi",
+    ),
     "Käänny oikealle tielle Turuntie",
   );
   assert.equal(
-    turnInstruction({ instruction: "Aja liikenneympyrään ja poistu liittymästä 2 tielle {wayname}", name: "-" }, "fi"),
+    turnInstruction(
+      {
+        instruction:
+          "Aja liikenneympyrään ja poistu liittymästä 2 tielle {wayname}",
+        name: "-",
+      },
+      "fi",
+    ),
     "Aja liikenneympyrään ja poistu liittymästä 2",
   );
   assert.equal(turnInstruction({}, "fi"), "Jatka");
-  assert.equal(navPrompt("arrivedSpeech", "fi"), "Olet saapunut määränpäähäsi.");
-  assert.equal(navPrompt("distanceToTurn", "fi", 150), "150 m seuraavaan käännökseen");
-  assert.equal(navPrompt("distanceToTurn", "fi", 1500), "1.5 km seuraavaan käännökseen");
+  assert.equal(
+    navPrompt("arrivedSpeech", "fi"),
+    "Olet saapunut määränpäähäsi.",
+  );
+  assert.equal(
+    navPrompt("distanceToTurn", "fi", 150),
+    "150 m seuraavaan käännökseen",
+  );
+  assert.equal(
+    navPrompt("distanceToTurn", "fi", 1500),
+    "1.5 km seuraavaan käännökseen",
+  );
+});
+
+import {
+  estimateTileBytes,
+  lonLatToTile,
+  tileSizeMeters,
+  tilesForCorridor,
+} from "../js/nav-core.js";
+
+test("lonLatToTile: known tiles", () => {
+  // Zoom 0 is a single tile; Helsinki at z10 is a well-known tile.
+  assert.deepEqual(lonLatToTile(24.94, 60.17, 0), [0, 0]);
+  assert.deepEqual(lonLatToTile(24.94, 60.17, 10), [582, 296]);
+  assert.deepEqual(lonLatToTile(-180, 85, 3), [0, 0]);
+  assert.deepEqual(lonLatToTile(179.9, -84, 3), [7, 7]);
+});
+
+test("tileSizeMeters shrinks with latitude and zoom", () => {
+  near(tileSizeMeters(0, 0), 40075017, 100);
+  near(tileSizeMeters(16, 0), 611.5, 1);
+  near(tileSizeMeters(16, 60), 305.7, 1);
+});
+
+test("tilesForCorridor: covers every point of the route within the buffer", () => {
+  const route = [
+    [24.0, 60.0],
+    [24.2, 60.0],
+    [24.2, 60.1],
+  ];
+  const { tiles, tooMany } = tilesForCorridor(route, {
+    zooms: [12, 14],
+    bufferM: 1000,
+  });
+  assert.equal(tooMany, false);
+  const set = new Set(tiles.map(([z, x, y]) => `${z}/${x}/${y}`));
+  // Dense check along the line, including points 900 m to either side.
+  for (const z of [12, 14]) {
+    for (let f = 0; f <= 1; f += 0.01) {
+      const lon = 24.0 + 0.2 * f;
+      for (const dLat of [-0.008, 0, 0.008]) {
+        const [x, y] = lonLatToTile(lon, 60.0 + dLat, z);
+        assert.ok(set.has(`${z}/${x}/${y}`), `missing ${z}/${x}/${y}`);
+      }
+    }
+  }
+  assert.ok(!set.has("14/0/0"), "no far-away tiles");
+});
+
+test("tilesForCorridor: lowest zoom first, no duplicates, wider buffer needs more tiles", () => {
+  const route = [
+    [24.0, 60.0],
+    [24.1, 60.05],
+  ];
+  const narrow = tilesForCorridor(route, { zooms: [16, 12, 14], bufferM: 500 });
+  const wide = tilesForCorridor(route, { zooms: [16, 12, 14], bufferM: 3000 });
+  assert.deepEqual(
+    narrow.tiles
+      .map((t) => t[0])
+      .filter((z, i, a) => i === 0 || z !== a[i - 1]),
+    [12, 14, 16],
+  );
+  assert.equal(
+    new Set(narrow.tiles.map((t) => t.join("/"))).size,
+    narrow.count,
+  );
+  assert.ok(wide.count > narrow.count * 2);
+});
+
+test("tilesForCorridor: a single point and a cap", () => {
+  const one = tilesForCorridor([[24.0, 60.0]], { zooms: [10], bufferM: 10 });
+  assert.equal(one.count >= 1 && one.count <= 4, true);
+  const capped = tilesForCorridor(
+    [
+      [24.0, 60.0],
+      [26.0, 61.0],
+    ],
+    { zooms: [16], bufferM: 2000, maxTiles: 500 },
+  );
+  assert.equal(capped.tooMany, true);
+  assert.ok(capped.count <= 500 + 400, "stops soon after the cap");
+});
+
+test("tilesForCorridor: realistic 100 km route stays a sensible size", () => {
+  const route = [
+    [24.0, 60.0],
+    [24.0, 60.9],
+  ]; // ~100 km north-south
+  const { count, tooMany } = tilesForCorridor(route, {
+    zooms: [10, 11, 12, 13, 14, 15, 16],
+    bufferM: 2000,
+  });
+  assert.equal(tooMany, false);
+  assert.ok(count > 2000 && count < 12000, `count ${count}`);
+  assert.ok(estimateTileBytes(count) < 400e6);
 });

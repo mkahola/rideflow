@@ -19,6 +19,16 @@ import {
   stepIcon,
   turnInstruction,
 } from "./nav-core.js";
+import {
+  OFFLINE_CACHE,
+  clearOffline,
+  countSavedTiles,
+  downloadTiles,
+  openOfflineCache,
+  planOfflineTiles,
+  readSavedRoute,
+  writeSavedRoute,
+} from "./offline.js";
 const $ = (s) => document.querySelector(s);
 let stops = [
     {
@@ -83,7 +93,7 @@ const REROUTE_AFTER_FIXES = 5;
 const REROUTE_COOLDOWN_MS = 20000;
 const ARRIVAL_M = 30;
 const SIM_SPEED_KMH = 30; // route simulator speed
-const NAV_MIN_ZOOM = 17; // default navigation zoom (was 15)
+// Default navigation zoom comes from the base map, see navMinZoom().
 // Zoom change while approaching a turn: 0 = keep the zoom steady,
 // -1 = zoom out one level, +1 = zoom in one level.
 const TURN_ZOOM_DELTA = 0;
@@ -115,14 +125,57 @@ map.on("zoomend", () => {
   navBaseZoom = zoom;
   navZoomedStep = -1;
 });
-const tileUrl = "https://tile.openstreetmap.de/{z}/{x}/{y}.png";
-let tiles = L.tileLayer(tileUrl, {
-  maxZoom: 19,
-  attribution: "© OpenStreetMap contributors",
-  updateWhenZooming: true,
-  updateWhenIdle: false,
-  keepBuffer: 4,
-}).addTo(map);
+const ORS_PROXY = "https://ors-proxy.mika-kahola.workers.dev";
+// Two base maps. Street: OpenStreetMap. Topographic: the National Land Survey
+// of Finland's Maastokartta, served through the Worker (which holds the API
+// key). The open NLS tiles stop at zoom 16; closer views scale those tiles up.
+const BASE_MAPS = {
+  street: {
+    label: "Street map",
+    url: "https://tile.openstreetmap.de/{z}/{x}/{y}.png",
+    options: { maxZoom: 19, attribution: "© OpenStreetMap contributors" },
+    navMinZoom: 17,
+  },
+  topo: {
+    label: "Topographic map (Maastokartta)",
+    url: `${ORS_PROXY}/tiles/{z}/{x}/{y}.png`,
+    options: {
+      maxZoom: 19,
+      maxNativeZoom: 16,
+      crossOrigin: "anonymous", // the Worker only answers requests with an Origin
+      attribution: "Maastokartta © Maanmittauslaitos (NLS Finland)",
+    },
+    navMinZoom: 16,
+  },
+};
+const MAP_KEY = "rideflow-basemap";
+let baseMap = "street";
+try {
+  const saved = localStorage.getItem(MAP_KEY);
+  if (saved in BASE_MAPS) baseMap = saved;
+} catch {}
+let tiles = null;
+function setBaseMap(name, { remember = true } = {}) {
+  if (!(name in BASE_MAPS)) return;
+  baseMap = name;
+  if (tiles) map.removeLayer(tiles);
+  const def = BASE_MAPS[name];
+  tiles = L.tileLayer(def.url, {
+    ...def.options,
+    updateWhenZooming: true,
+    updateWhenIdle: false,
+    keepBuffer: 4,
+  }).addTo(map);
+  tiles.bringToBack();
+  const select = $("#baseMap");
+  if (select) select.value = name;
+  if (remember)
+    try {
+      localStorage.setItem(MAP_KEY, name);
+    } catch {}
+}
+const navMinZoom = () => BASE_MAPS[baseMap].navMinZoom;
+setBaseMap(baseMap, { remember: false });
 // While navigating the map element is larger than the screen (see css/app.css)
 // so rotating it never exposes blank corners. The part the rider can see is the
 // .mapwrap box, centred on the map: all camera maths use this size, not the
@@ -175,7 +228,6 @@ window.addEventListener(
   () => setTimeout(() => scheduleMapResize({ force: true }), 250),
   { passive: true },
 );
-const ORS_PROXY = "https://ors-proxy.mika-kahola.workers.dev";
 function esc(s) {
   return String(s).replace(
     /[&<>"']/g,
@@ -967,6 +1019,7 @@ function applyRoute(data, { fit = true } = {}) {
     .join("");
   $("#mapstatus").textContent =
     `· ${stops.length} STOPS · ${dist.toFixed(0)} KM`;
+  if (typeof offlineButtons === "function") offlineButtons();
 }
 async function buildRoute({
   startNavigation = false,
@@ -1016,10 +1069,17 @@ async function buildRoute({
       $("#navInstruction").textContent = "Finding your route…";
       $("#navDistance").textContent = "Connecting to route service";
     }
-    const data = await requestRoute(stops);
+    let data;
+    try {
+      data = await requestRoute(stops);
+    } catch (err) {
+      data = startNavigation ? savedRouteFor(stops, err) : null;
+      if (!data) throw err;
+      notify("Offline · using your saved route");
+    }
     if (serial !== routeBuildSerial) return;
     applyRoute(data, { fit: !startNavigation && fit });
-    notify("Route ready · ride safe");
+    if (data !== savedRoute?.routeData) notify("Route ready · ride safe");
     if (startNavigation) startNavigationMode();
   } catch (e) {
     if (serial === routeBuildSerial) {
@@ -1041,6 +1101,158 @@ async function buildRoute({
     }
   }
 }
+// ---- Offline map: save the map along a planned route, ride without signal ----
+const offlineTileUrl = (z, x, y) => `${ORS_PROXY}/tiles/${z}/${x}/${y}.png`;
+let savedRoute = null; // last saved/loaded route; used when routing is unreachable
+let offlineJob = null; // AbortController while a download runs
+const sameRoute = (a, b) =>
+  a.length === b.length &&
+  Math.abs(a.at(-1).lat - b.at(-1).lat) < 1e-5 &&
+  Math.abs(a.at(-1).lon - b.at(-1).lon) < 1e-5;
+// The saved route is only used when routing failed because there is no signal
+// and the rider asks for the same destination (and waypoints) as saved.
+function savedRouteFor(stopList, err) {
+  const noSignal = navigator.onLine === false || err instanceof TypeError;
+  if (!noSignal || !savedRoute?.routeData) return null;
+  return sameRoute(stopList, savedRoute.stops) ? savedRoute.routeData : null;
+}
+const mb = (bytes) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+function offlineButtons() {
+  const busy = !!offlineJob;
+  $("#offlineSave").disabled = busy || !routeData || !window.caches;
+  $("#offlineCancel").hidden = !busy;
+  $("#offlineSave").hidden = busy;
+  $("#offlineLoad").hidden = busy || !savedRoute;
+  $("#offlineClear").hidden = busy || !savedRoute;
+}
+async function refreshOfflineState() {
+  if (!window.caches) {
+    $("#offlineInfo").textContent = "Offline maps are not supported here.";
+    return offlineButtons();
+  }
+  try {
+    // caches.open() would create the cache, so look before opening it.
+    const exists = await caches.has(OFFLINE_CACHE);
+    const cache = exists ? await openOfflineCache() : null;
+    const saved = cache ? await readSavedRoute(cache) : null;
+    if (saved && !savedRoute) savedRoute = saved;
+    if (!saved) savedRoute = null;
+    if (saved && !offlineJob) {
+      const n = await countSavedTiles(cache);
+      $("#offlineInfo").textContent =
+        `Saved: ${saved.name} · ${n} map tiles (≈${mb(n * 30000)})${saved.complete ? "" : " · incomplete"}`;
+    } else if (!offlineJob) {
+      $("#offlineInfo").textContent =
+        "Plan a route, then save its Maastokartta map to ride without signal.";
+    }
+  } catch {}
+  offlineButtons();
+}
+function setOfflineProgress(done, total) {
+  $("#offlineBar").hidden = false;
+  $("#offlineBarFill").style.width = `${total ? (done / total) * 100 : 0}%`;
+  $("#offlineInfo").textContent = `Saving map… ${done} / ${total} tiles`;
+}
+async function saveOfflineMap() {
+  if (offlineJob || !routeData) return;
+  const coords = routeData.features[0].geometry.coordinates;
+  const plan = planOfflineTiles(coords, offlineTileUrl);
+  if (plan.tooMany) {
+    $("#offlineInfo").textContent =
+      "This route is too long to save in one go. Save it in shorter parts.";
+    return notify("Route too long to save offline");
+  }
+  const estimate = plan.count * 30000;
+  try {
+    const { quota, usage } = await navigator.storage.estimate();
+    if (quota && quota - usage < estimate * 1.2) {
+      $("#offlineInfo").textContent =
+        `Not enough free storage (need ≈${mb(estimate)}).`;
+      return notify("Not enough storage for the offline map");
+    }
+  } catch {}
+  if (estimate > 250e6 && !confirm(`Save about ${mb(estimate)} of map data?`))
+    return;
+  try {
+    await navigator.storage?.persist?.(); // ask the browser not to evict it
+  } catch {}
+  const ctrl = new AbortController();
+  offlineJob = ctrl;
+  offlineButtons();
+  setOfflineProgress(0, plan.count);
+  const meta = {
+    name: `${stops[0].name} → ${stops.at(-1).name}`,
+    stops: stops.map(({ name, lat, lon, type }) => ({ name, lat, lon, type })),
+    routeData,
+    promptLang,
+  };
+  let result = null;
+  try {
+    const cache = await openOfflineCache();
+    await writeSavedRoute(cache, { ...meta, complete: false });
+    savedRoute = { ...meta, complete: false };
+    result = await downloadTiles({
+      urls: plan.urls,
+      cache,
+      signal: ctrl.signal,
+      onProgress: (p) => setOfflineProgress(p.done, p.total),
+    });
+    const complete = result.reason === "done" && result.failed === 0;
+    savedRoute = { ...meta, complete };
+    await writeSavedRoute(cache, savedRoute);
+  } catch (e) {
+    notify("Offline map failed · " + e.message);
+  } finally {
+    offlineJob = null;
+    $("#offlineBar").hidden = true;
+  }
+  await refreshOfflineState();
+  if (result?.reason === "quota") notify("Storage full · map partly saved");
+  else if (result?.reason === "cancelled") notify("Saving cancelled");
+  else if (result?.failed)
+    notify(`Map saved, ${result.failed} tiles missing · try again`);
+  else if (result) notify("Offline map saved");
+}
+async function loadSavedRoute() {
+  if (!savedRoute?.routeData) return notify("No saved route");
+  stopNavigation(false);
+  clearRoute();
+  stops = savedRoute.stops.map((s) => ({ ...s, pending: false }));
+  startLocationLocked = false;
+  startMode = "current";
+  $("#startMode").value = "current";
+  if (navigator.onLine === false && baseMap !== "topo") {
+    setBaseMap("topo");
+    notify("Offline · switched to the saved topographic map");
+  }
+  draw(false);
+  applyRoute(savedRoute.routeData, { fit: true });
+  $("#navigateBtn").disabled = false;
+  $("#simulateBtn").disabled = false;
+  offlineButtons();
+  closePlanner();
+}
+$("#offlineSave").onclick = saveOfflineMap;
+$("#offlineCancel").onclick = () => offlineJob?.abort();
+$("#offlineLoad").onclick = loadSavedRoute;
+$("#offlineClear").onclick = async () => {
+  if (!confirm("Delete the saved offline map and route?")) return;
+  await clearOffline();
+  savedRoute = null;
+  await refreshOfflineState();
+  notify("Offline map deleted");
+};
+$("#baseMap").onchange = (e) => setBaseMap(e.target.value);
+function showConnection() {
+  const el = $("#serviceStatus");
+  const off = navigator.onLine === false;
+  el.classList.toggle("offline", off);
+  el.innerHTML = `<i class="dot"></i> ${off ? "OFFLINE · SAVED MAPS" : "MAPS ONLINE"}`;
+}
+window.addEventListener("online", showConnection);
+window.addEventListener("offline", showConnection);
+showConnection();
+refreshOfflineState();
 $("#navigateBtn").onclick = () => {
   if (stops.length < 2)
     return notify("Add an address or tap the map to add a waypoint.");
@@ -1147,7 +1359,7 @@ function startNavigationMode({ simulate = false } = {}) {
   navActive = true;
   document.body.classList.add("navigation-active");
   requestScreenWakeLock();
-  navBaseZoom = Math.min(Math.max(map.getZoom(), NAV_MIN_ZOOM), 19);
+  navBaseZoom = Math.min(Math.max(map.getZoom(), navMinZoom()), 19);
   navProgrammaticZoom = null;
   window.lastFix = null;
   window.lastMapHeading = null;
@@ -1660,8 +1872,14 @@ function prepareNavProgress() {
 // stops. The old route stays active until the new one has arrived, so a
 // failed request never leaves the rider without guidance.
 async function rerouteFrom(lat, lon) {
-  rerouting = true;
   lastRerouteAt = Date.now();
+  if (navigator.onLine === false) {
+    // No signal: a new route is impossible, so say how to get back instead.
+    notify(navPrompt("offlineNoReroute", promptLang));
+    speak(navPrompt("offlineNoReroute", promptLang));
+    return;
+  }
+  rerouting = true;
   const previous = routeData;
   notify(navPrompt("rerouteToast", promptLang));
   speak(navPrompt("rerouteSpeech", promptLang));
@@ -1690,7 +1908,11 @@ async function rerouteFrom(lat, lon) {
     speak(navPrompt("newRouteSpeech", promptLang));
     notify(navPrompt("newRouteToast", promptLang));
   } catch (e) {
-    notify("Reroute failed · " + e.message);
+    notify(
+      e instanceof TypeError
+        ? navPrompt("offlineNoReroute", promptLang)
+        : "Reroute failed · " + e.message,
+    );
   } finally {
     rerouting = false;
   }

@@ -248,6 +248,10 @@ export function navPrompt(key, lang = "en", a, b, c) {
       return fi
         ? "Poissa reitiltä · etsitään uutta reittiä"
         : "Off route · finding a new route";
+    case "offlineNoReroute":
+      return fi
+        ? "Ei verkkoyhteyttä, uutta reittiä ei voi laskea. Palaa korostetulle reitille."
+        : "No signal, so I can't find a new route. Follow the highlighted route back.";
     case "rerouteSpeech":
       return fi ? "Lasketaan uutta reittiä." : "Rerouting.";
     case "newRouteSpeech":
@@ -344,3 +348,84 @@ export function avoidFeatures({ highways, tollways, ferries }) {
   if (ferries) out.push("ferries");
   return out;
 }
+
+// ---- Offline map tiles ------------------------------------------------------
+
+// Web-Mercator (XYZ) tile containing a point at zoom z. y grows southwards.
+export function lonLatToTile(lon, lat, z) {
+  const n = 2 ** z;
+  const clampLat = Math.max(-85.0511, Math.min(85.0511, lat));
+  const x = Math.floor(((lon + 180) / 360) * n);
+  const latRad = rad(clampLat);
+  const y = Math.floor(
+    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n,
+  );
+  const clamp = (v) => Math.max(0, Math.min(n - 1, v));
+  return [clamp(x), clamp(y)];
+}
+
+// Ground size of one tile edge in metres at a latitude. Web-Mercator tiles are
+// defined on the WGS84 equatorial radius, not the mean radius used elsewhere.
+const WEB_MERCATOR_RADIUS_M = 6378137;
+export function tileSizeMeters(z, lat) {
+  return (2 * Math.PI * WEB_MERCATOR_RADIUS_M * Math.cos(rad(lat))) / 2 ** z;
+}
+
+// All tiles within `bufferM` metres (a square buffer, so slightly generous) of
+// a route line, for each zoom in `zooms`. Stops early when more than `maxTiles`
+// would be needed so the caller can ask for a narrower corridor.
+// Returns { tiles: [[z,x,y],...] (lowest zoom first), count, tooMany }.
+export function tilesForCorridor(
+  coords,
+  { zooms, bufferM = 2000, maxTiles = Infinity },
+) {
+  const keys = new Set();
+  const tiles = [];
+  let tooMany = false;
+  const add = (z, x, y) => {
+    const k = `${z}/${x}/${y}`;
+    if (keys.has(k)) return;
+    keys.add(k);
+    tiles.push([z, x, y]);
+  };
+  const sortedZooms = [...zooms].sort((a, b) => a - b);
+  outer: for (const z of sortedZooms) {
+    const visit = (lon, lat) => {
+      const dLat = bufferM / 111320,
+        dLon = bufferM / (111320 * Math.max(0.01, Math.cos(rad(lat))));
+      const [x0, y0] = lonLatToTile(lon - dLon, lat + dLat, z);
+      const [x1, y1] = lonLatToTile(lon + dLon, lat - dLat, z);
+      for (let x = x0; x <= x1; x++)
+        for (let y = y0; y <= y1; y++) add(z, x, y);
+      return tiles.length > maxTiles;
+    };
+    for (let i = 0; i < coords.length; i++) {
+      const a = coords[i];
+      if (visit(a[0], a[1])) {
+        tooMany = true;
+        break outer;
+      }
+      if (i + 1 === coords.length) break;
+      const b = coords[i + 1];
+      // Sample long segments so no gap is wider than half a buffer or tile.
+      const stepM = Math.max(
+        25,
+        Math.min(bufferM, tileSizeMeters(z, a[1]) / 2),
+      );
+      const parts = Math.ceil(haversine(a, b) / stepM);
+      for (let k = 1; k < parts; k++) {
+        const f = k / parts;
+        if (visit(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)) {
+          tooMany = true;
+          break outer;
+        }
+      }
+    }
+  }
+  return { tiles, count: tiles.length, tooMany };
+}
+
+// Rough size of a saved corridor, for the confirmation line. Real tiles vary,
+// so the UI shows this with a "≈".
+export const APPROX_TILE_BYTES = 30000;
+export const estimateTileBytes = (count) => count * APPROX_TILE_BYTES;

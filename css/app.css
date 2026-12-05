@@ -1065,6 +1065,57 @@ body.navigation-active .maplabel {
   height: 16px;
 }
 
+/* Base map + offline map */
+.routeopts .mapselect {
+  justify-content: space-between;
+  cursor: default;
+}
+.routeopts select {
+  flex: 1;
+  max-width: 62%;
+  min-height: 30px;
+  font: 600 11px "DM Sans";
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 6px;
+}
+.offlinenote {
+  margin: 0;
+  font: 500 10px/1.4 "DM Sans";
+  color: var(--muted);
+}
+.offlinebtns {
+  display: flex;
+  gap: 6px;
+}
+.offlinebtns .btn {
+  flex: 1;
+  justify-content: center;
+  font-size: 11px;
+  padding: 8px 6px;
+}
+.offlinebtns .btn:disabled {
+  opacity: 0.5;
+}
+.offlinebar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.offlinebar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--green2);
+  transition: width 0.2s;
+}
+.service.offline .dot {
+  background: #f0a030;
+}
+
 /* Blank edges while the map rotates with the rider's heading.
    Leaflet only loads tiles for the map element, so a rotated screen-sized map
    shows empty corners. While navigating, the map element is made a square

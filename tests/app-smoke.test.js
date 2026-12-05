@@ -77,7 +77,10 @@ globalThis.SpeechSynthesisUtterance = class {
 };
 globalThis.speechSynthesis = {
   cancel() {},
-  getVoices: () => [{ lang: "en-US", name: "EN" }, { lang: "fi-FI", name: "FI" }],
+  getVoices: () => [
+    { lang: "en-US", name: "EN" },
+    { lang: "fi-FI", name: "FI" },
+  ],
   speak: (u) => {
     spoken.push(u.text);
     spokenUtterances.push({ text: u.text, lang: u.lang, voice: u.voice?.lang });
@@ -86,7 +89,8 @@ globalThis.speechSynthesis = {
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.location = { protocol: "file:" };
-globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 0);
+globalThis.requestAnimationFrame = (cb) =>
+  setTimeout(() => cb(performance.now()), 0);
 globalThis.cancelAnimationFrame = clearTimeout;
 
 // ---- stubbed GPS -----------------------------------------------------------
@@ -101,7 +105,13 @@ Object.defineProperty(globalThis, "navigator", {
         setTimeout(
           () =>
             ok({
-              coords: { latitude: 60.0, longitude: 24.0, heading: 90, speed: 0, accuracy: 5 },
+              coords: {
+                latitude: 60.0,
+                longitude: 24.0,
+                heading: 90,
+                speed: 0,
+                accuracy: 5,
+              },
               timestamp: Date.now(),
             }),
           0,
@@ -181,17 +191,31 @@ const marker = () => {
     bindTooltip: () => m,
     on: () => m,
     getLatLng: () => ll,
-    setLatLng: (v) => ((ll = Array.isArray(v) ? { lat: v[0], lng: v[1] } : v), m),
+    setLatLng: (v) => (
+      (ll = Array.isArray(v) ? { lat: v[0], lng: v[1] } : v),
+      m
+    ),
   };
   return m;
 };
 globalThis.L = {
   map: () => mapObj,
   control: { zoom: () => ({ addTo: () => {} }) },
-  tileLayer: () => ({ addTo: () => ({}) }),
+  tileLayer: (url, options) => {
+    const layer = {
+      url,
+      options,
+      addTo: () => layer,
+      bringToBack: () => layer,
+    };
+    return layer;
+  },
   divIcon: () => ({}),
   marker,
-  geoJSON: () => ({ addTo: () => ({ getBounds: () => ({ pad: () => ({}) }) }), getBounds: () => ({ pad: () => ({}) }) }),
+  geoJSON: () => ({
+    addTo: () => ({ getBounds: () => ({ pad: () => ({}) }) }),
+    getBounds: () => ({ pad: () => ({}) }),
+  }),
   latLngBounds: () => ({ pad: () => ({}) }),
 };
 
@@ -203,15 +227,22 @@ function fakeRoute(coords, language = "en") {
   coords.slice(1).forEach((c, i) => {
     const p = coords[i];
     for (let k = 1; k <= 10; k++)
-      geom.push([p[0] + ((c[0] - p[0]) * k) / 10, p[1] + ((c[1] - p[1]) * k) / 10]);
+      geom.push([
+        p[0] + ((c[0] - p[0]) * k) / 10,
+        p[1] + ((c[1] - p[1]) * k) / 10,
+      ]);
     wp.push(geom.length - 1);
   });
   const fi = language === "fi";
   const steps = coords.slice(1).map((c, i) => ({
     instruction:
       i === 0
-        ? fi ? "Suuntaa itään" : "Head east"
-        : fi ? "Käänny oikealle tielle Main" : "Turn right onto Main",
+        ? fi
+          ? "Suuntaa itään"
+          : "Head east"
+        : fi
+          ? "Käänny oikealle tielle Main"
+          : "Turn right onto Main",
     name: i === 0 ? "A" : "Main",
     type: i === 0 ? 11 : 1,
     distance: haversine(coords[i], c) / 1000,
@@ -233,7 +264,10 @@ function fakeRoute(coords, language = "en") {
       {
         type: "Feature",
         geometry: { type: "LineString", coordinates: geom },
-        properties: { summary: { distance: km, duration: km * 60 }, segments: [{ steps }] },
+        properties: {
+          summary: { distance: km, duration: km * 60 },
+          segments: [{ steps }],
+        },
       },
     ],
   };
@@ -241,7 +275,11 @@ function fakeRoute(coords, language = "en") {
 globalThis.fetch = async (url, opts) => {
   const req = JSON.parse(opts.body);
   fetchCalls.push(req);
-  return { ok: true, status: 200, text: async () => JSON.stringify(fakeRoute(req.coordinates, req.language)) };
+  return {
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify(fakeRoute(req.coordinates, req.language)),
+  };
 };
 
 // ---- the scenario ----------------------------------------------------------
@@ -255,10 +293,18 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   click({ latlng: { lat: 60.0, lng: 24.025 } });
   click({ latlng: { lat: 60.0, lng: 24.05 } });
   await sleep(700);
-  assert.equal(fetchCalls.length, 1, "taps are debounced into one route request");
+  assert.equal(
+    fetchCalls.length,
+    1,
+    "taps are debounced into one route request",
+  );
   assert.equal(els["#stopCount"].textContent, "3 STOPS");
   assert.equal(String(els["#turns"].textContent), "3");
-  assert.equal(mapCalls.fitBounds.length, 0, "map-tap waypoints keep scrolled viewport");
+  assert.equal(
+    mapCalls.fitBounds.length,
+    0,
+    "map-tap waypoints keep scrolled viewport",
+  );
 
   els["#navigateBtn"].onclick();
   await sleep(200);
@@ -270,15 +316,26 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   await sleep(500);
   assert.equal(fetchCalls.length, 2, "no extra route request");
   assert.equal(els["#stopCount"].textContent, "3 STOPS");
-  assert.ok(body.classes.has("navigation-active"), "still navigating after tap");
+  assert.ok(
+    body.classes.has("navigation-active"),
+    "still navigating after tap",
+  );
 
   // 2. The turn is announced against where the turn IS (the middle stop).
   mapCalls.setView.length = 0;
   mapCalls.setBearing.length = 0;
   fix(24.001);
-  assert.equal(mapCalls.setHeading.length, 0, "does not use RAF setHeading loop");
+  assert.equal(
+    mapCalls.setHeading.length,
+    0,
+    "does not use RAF setHeading loop",
+  );
   assert.equal(mapCalls.setBearing.length, 1, "uses synchronous setBearing");
-  assert.equal(mapCalls.setView.at(-1)?.opts?.animate, false, "bearing change commits view without animation");
+  assert.equal(
+    mapCalls.setView.at(-1)?.opts?.animate,
+    false,
+    "bearing change commits view without animation",
+  );
   assert.equal(els["#navInstruction"].textContent, "Turn right onto Main");
   assert.match(els["#navDistance"].textContent, /^1\.3 km to next turn$/);
   fix(24.02); // ~278 m before the turn
@@ -288,8 +345,14 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   // Default navigation zoom is 17 and approaching a turn does not change it.
   const zooms = mapCalls.setView.map((c) => c.z);
   assert.ok(zooms.length > 0, "camera updated");
-  assert.ok(zooms.every((z) => z === 17), `zoom stays at 17, got ${[...new Set(zooms)]}`);
-  assert.ok(spoken.includes("In 200 meters, Turn right onto Main"), spoken.join(" | "));
+  assert.ok(
+    zooms.every((z) => z === 17),
+    `zoom stays at 17, got ${[...new Set(zooms)]}`,
+  );
+  assert.ok(
+    spoken.includes("In 200 meters, Turn right onto Main"),
+    spoken.join(" | "),
+  );
   assert.ok(spoken.includes("In 100 meters, Turn right onto Main"));
   assert.ok(spoken.includes("In 50 meters, Turn right onto Main"));
   assert.ok(!spoken.some((s) => s.includes("200m")), "no 'In 200m meters'");
@@ -301,7 +364,9 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   // 4. Riding away from the route triggers a reroute that drops the passed stop.
   for (let i = 0; i < 5; i++) fix(24.03, 60.01);
   await sleep(100);
-  assert.ok(spoken.includes("You may be off route. Follow the highlighted route back."));
+  assert.ok(
+    spoken.includes("You may be off route. Follow the highlighted route back."),
+  );
   assert.equal(fetchCalls.length, 3, "reroute requested");
   const rr = fetchCalls[2].coordinates;
   assert.deepEqual(rr[0], [24.03, 60.01], "new route starts at the rider");
@@ -341,28 +406,55 @@ test("simulation mode & Finnish prompts", async () => {
   spokenUtterances.length = 0;
 
   els["#simulateBtn"].onclick();
-  assert.ok(body.classes.has("navigation-active"), "simulation activates navigation");
-  assert.ok(mapCalls.setView.length >= 1, "simulation sets camera view immediately");
-  assert.equal(mapCalls.setView.at(-1)?.opts?.animate, false, "simulation commits initial view without animation");
-  assert.ok(mapCalls.setBearing.length >= 1, "simulation applies bearing rotation");
+  assert.ok(
+    body.classes.has("navigation-active"),
+    "simulation activates navigation",
+  );
+  assert.ok(
+    mapCalls.setView.length >= 1,
+    "simulation sets camera view immediately",
+  );
+  assert.equal(
+    mapCalls.setView.at(-1)?.opts?.animate,
+    false,
+    "simulation commits initial view without animation",
+  );
+  assert.ok(
+    mapCalls.setBearing.length >= 1,
+    "simulation applies bearing rotation",
+  );
   assert.ok(spoken.some((s) => s.startsWith("Navigation started.")));
   els["#stopNavBtn"].onclick();
-  assert.ok(!body.classes.has("navigation-active"), "stopNavBtn ends simulation");
+  assert.ok(
+    !body.classes.has("navigation-active"),
+    "stopNavBtn ends simulation",
+  );
 
   // Switch prompt language to Finnish and verify ORS request + Finnish prompts & speech.
   const prevFetchCount = fetchCalls.length;
   els["#promptLang"].value = "fi";
   els["#promptLang"].listeners.change();
   await sleep(500);
-  assert.equal(fetchCalls.length, prevFetchCount + 1, "changing prompt language rebuilds route");
-  assert.equal(fetchCalls.at(-1).language, "fi", "ORS request specifies Finnish language");
+  assert.equal(
+    fetchCalls.length,
+    prevFetchCount + 1,
+    "changing prompt language rebuilds route",
+  );
+  assert.equal(
+    fetchCalls.at(-1).language,
+    "fi",
+    "ORS request specifies Finnish language",
+  );
 
   spoken.length = 0;
   spokenUtterances.length = 0;
   els["#navigateBtn"].onclick();
   await sleep(200);
   assert.ok(body.classes.has("navigation-active"));
-  assert.ok(spoken.includes("Navigointi aloitettu. Suuntaa itään"), spoken.join(" | "));
+  assert.ok(
+    spoken.includes("Navigointi aloitettu. Suuntaa itään"),
+    spoken.join(" | "),
+  );
   assert.equal(spokenUtterances.at(-1).lang, "fi-FI");
   assert.equal(spokenUtterances.at(-1).voice, "fi-FI");
 

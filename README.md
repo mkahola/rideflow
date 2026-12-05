@@ -19,7 +19,8 @@ PWA: no build step, no framework.
 | `css/app.css` | Styles |
 | `js/app.js` | UI, map, GPS and navigation loop (ES module) |
 | `js/nav-core.js` | Pure helpers: geometry, snapping, step maths, speech bands |
-| `sw.js` | Service worker: app shell, tile cache |
+| `js/offline.js` | Offline map storage: tile download queue, saved route (Cache Storage) |
+| `sw.js` | Service worker: app shell, tile cache, offline-map lookup |
 | `worker/ors-proxy.js` | Reference Cloudflare Worker in front of OpenRouteService |
 | `tests/` | `node:test` unit tests and an end-to-end navigation smoke test |
 
@@ -48,6 +49,36 @@ It is untested: review and deploy it deliberately.
 Place search is currently restricted to Finland (`boundary.country=FI`,
 `lang=fi` in `requestPlaceSearch`).
 
+## Maps: street, topographic and offline
+
+The sidebar has a **Base map** switch: OpenStreetMap street map, or the
+National Land Survey of Finland's **Maastokartta** (topographic). The choice is
+remembered. Topographic tiles come through the Worker (`/tiles/{z}/{x}/{y}.png`)
+so the NLS API key stays server side. NLS tiles stop at zoom 16; closer views
+scale them up, so the default navigation zoom on that map is 16 (street: 17).
+
+**Offline:** plan a route, open the menu and tap *Save map for this route*. The
+app downloads Maastokartta tiles in a corridor around the route (about 5 km
+wide at overview zooms, 1.5 km at zooms 15-16, roughly 30 KB per tile) into
+Cache Storage (`rideflow-offline-v1`) together with the route itself. Without
+signal, open the app, tap *Load saved route* and *Navigate*: the map comes from
+the saved tiles and guidance runs from the saved route. Rerouting and address
+search need signal; if you leave the route offline the app tells you to follow
+the highlighted route back. The saved route is used only when routing cannot be
+reached and the destination matches. One route is stored at a time.
+
+Deploying the Worker for this:
+
+1. Create an NLS open-data API key (Maanmittauslaitos) and store it:
+   `wrangler secret put NLS_API_KEY`.
+2. Optional var `NLS_LAYER` (default `maastokartta`; `taustakartta` and
+   `selkokartta` also exist).
+3. `ALLOWED_ORIGINS` must contain the app origins, e.g.
+   `https://route.planroute.fi,http://localhost:8080`. Tile requests are
+   rejected without a matching `Origin` header.
+4. Check the current NLS licence and terms before bulk-saving tiles, and keep
+   the attribution (shown on the map) in place.
+
 ## Notes
 
 - Routing uses the ORS `driving-car` profile. ORS has no motorcycle profile, so
@@ -62,5 +93,5 @@ Place search is currently restricted to Finland (`boundary.country=FI`,
 - While navigating, the map element is made larger than the screen (see the
   end of `css/app.css`) so rotating it with your heading never shows blank
   corners; the camera maths in `js/app.js` use the visible screen size
-  (`visibleMapSize()`). Default navigation zoom is `NAV_MIN_ZOOM` and the zoom
+  (`visibleMapSize()`). Default navigation zoom is `navMinZoom()` (per base map) and the zoom
   change near turns is `TURN_ZOOM_DELTA` (0 = none).
