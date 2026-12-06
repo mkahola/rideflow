@@ -4,6 +4,7 @@
 // It is not a substitute for testing in a real browser (rendering, CSP, the
 // service worker and the real ORS responses are not covered).
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { haversine } from "../js/nav-core.js";
 
@@ -371,15 +372,21 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
     "speed limit sign before the turn",
   );
   // Default navigation zoom is 17. Within 150 m of a turn the camera zooms in
-  // by TURN_ZOOM_DELTA (3), capped at zoom 19.
+  // by TURN_ZOOM_DELTA (read from app.js), capped at zoom 19.
+  const turnDelta = Number(
+    /const TURN_ZOOM_DELTA = (\d+)/.exec(
+      readFileSync(new URL("../js/app.js", import.meta.url), "utf8"),
+    )[1],
+  );
+  const turnZoom = Math.min(17 + turnDelta, 19);
   const zooms = mapCalls.setView.map((c) => c.z);
   assert.ok(zooms.length > 0, "camera updated");
   assert.ok(
-    zooms.includes(19),
+    zooms.includes(turnZoom),
     `zooms in near the turn, got ${[...new Set(zooms)]}`,
   );
   assert.ok(
-    zooms.every((z) => z === 17 || z === 19),
+    zooms.every((z) => z === 17 || z === turnZoom),
     `only base and turn zoom, got ${[...new Set(zooms)]}`,
   );
   assert.ok(

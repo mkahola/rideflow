@@ -442,6 +442,9 @@ export function parseMaxspeed(tag) {
     return n >= 5 && n <= 140 ? n : null;
   }
   if (/^(\d{2,3})\s*km\/h$/.test(v)) return parseMaxspeed(v.split(/\s/)[0]);
+  // Zone limits are tagged like "FI:30" (zone:maxspeed).
+  const zone = /^[a-z]{2}:(\d{2,3})$/.exec(v);
+  if (zone) return parseMaxspeed(zone[1]);
   // Finnish defaults that OSM mappers sometimes use instead of a number.
   const named = { "fi:urban": 50, "fi:rural": 80, "fi:motorway": 120 };
   return named[v] ?? null;

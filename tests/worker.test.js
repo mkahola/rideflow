@@ -318,5 +318,54 @@ test("maxspeed: validates input and origin, reports Overpass failures", async ()
     env(),
   );
   assert.equal(res.status, 502);
-  assert.match(await res.text(), /Overpass answered 429/);
+  assert.match(await res.text(), /Overpass failed\. .* answered 429/);
+});
+
+test("maxspeed: falls back to another Overpass server and reads zone:maxspeed", async () => {
+  const hosts = [];
+  stubFetch((u) => {
+    hosts.push(new URL(String(u)).host);
+    if (hosts.length === 1)
+      return new Response("rate_limited", { status: 429 });
+    return overpassJson([
+      {
+        type: "way",
+        tags: { highway: "residential", "zone:maxspeed": "FI:30" },
+        geometry: [
+          { lat: 60.2, lon: 24.9 },
+          { lat: 60.201, lon: 24.9 },
+        ],
+      },
+    ]);
+  });
+  const res = await worker.fetch(
+    speedReq({
+      points: [
+        [60.2, 24.9],
+        [60.21, 24.9],
+      ],
+    }),
+    env(),
+  );
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).ways[0].s, "FI:30");
+  assert.deepEqual(hosts, ["overpass-api.de", "overpass.kumi.systems"]);
+});
+
+test("maxspeed: when every Overpass server fails the error says which and why", async () => {
+  stubFetch(() => new Response("too busy", { status: 504 }));
+  const res = await worker.fetch(
+    speedReq({
+      points: [
+        [60.2, 24.9],
+        [60.21, 24.9],
+      ],
+    }),
+    env(),
+  );
+  assert.equal(res.status, 502);
+  assert.match(
+    await res.text(),
+    /Overpass failed\. overpass\.private\.coffee answered 504: too busy/,
+  );
 });

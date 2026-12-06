@@ -1567,6 +1567,7 @@ function showSpeedLimit(limit) {
   sign.classList.toggle("unknown", !limit);
   sign.classList.toggle("long", String(limit).length > 2);
 }
+let speedLimitNote = "Speed limit unknown"; // shown as the sign's tooltip
 async function loadSpeedLimits() {
   if (!routeData) return null;
   const serial = ++speedLimitLoad,
@@ -1574,24 +1575,65 @@ async function loadSpeedLimits() {
     cumulative = buildCumulative(coords),
     chunks = speedQueryChunks(coords, cumulative),
     ways = [];
+  let failed = 0,
+    lastError = "";
   const compute = () => matchSpeedLimits(coords, cumulative, ways);
+  const setNote = (text) => {
+    speedLimitNote = text;
+    const sign = $("#limitSign");
+    if (sign) sign.title = text;
+  };
+  setNote("Looking up speed limits…");
   for (let i = 0; i < chunks.length; i++) {
-    try {
-      const res = await fetch(`${ORS_PROXY}/maxspeed`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ points: chunks[i] }),
-      });
-      if (!res.ok) throw Error(`HTTP ${res.status}`);
-      ways.push(...((await res.json()).ways || []));
-    } catch {
-      // Offline or Overpass busy: keep going, the sign shows "–" for gaps.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(`${ORS_PROXY}/maxspeed`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ points: chunks[i] }),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          throw Error(body?.error?.message || `HTTP ${res.status}`);
+        }
+        ways.push(...((await res.json()).ways || []));
+        lastError = "";
+        break;
+      } catch (err) {
+        lastError = err instanceof TypeError ? "no connection" : err.message;
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 1000));
+      }
     }
+    if (lastError) failed++;
     if (serial !== speedLimitLoad) return null; // route changed meanwhile
     if (i === 0 && chunks.length > 1) speedLimits = compute(); // usable early
     await new Promise((r) => setTimeout(r, 150)); // be gentle on the service
   }
   speedLimits = compute();
+  const covered = speedLimits.some(([, kmh]) => kmh > 0);
+  if (failed === chunks.length && chunks.length) {
+    setNote(`Speed limits unavailable: ${lastError}`);
+    notify(`Speed limits unavailable: ${lastError}`);
+  } else if (!ways.length) {
+    setNote("No speed limit data (OpenStreetMap) along this route");
+    notify("No speed limit data along this route");
+  } else if (!covered) {
+    setNote("Speed limit data found, but none matched the route");
+    notify("Speed limits found but none match the route");
+  } else {
+    setNote(
+      failed
+        ? `Speed limits partly loaded (${failed} of ${chunks.length} parts failed)`
+        : "Speed limit from OpenStreetMap",
+    );
+  }
+  console.info("[rideflow] speed limits", {
+    parts: chunks.length,
+    failed,
+    ways: ways.length,
+    covered,
+    lastError,
+  });
   return speedLimits;
 }
 // Smooth map rotation. The target heading (route bearing or GPS heading) is
@@ -2041,6 +2083,8 @@ async function rerouteFrom(lat, lon) {
     stops = newStops;
     startLocationLocked = true;
     applyRoute(data, { fit: false });
+    speedLimits = null; // limits belong to the old route: look them up again
+    loadSpeedLimits();
     draw(false);
     prepareNavProgress();
     speak(navPrompt("newRouteSpeech", promptLang));

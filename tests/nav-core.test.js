@@ -374,6 +374,7 @@ test("parseMaxspeed: numbers and Finnish defaults, nothing else", () => {
   assert.equal(parseMaxspeed("100 km/h"), 100);
   assert.equal(parseMaxspeed("FI:urban"), 50);
   assert.equal(parseMaxspeed("FI:rural"), 80);
+  assert.equal(parseMaxspeed("FI:30"), 30, "zone:maxspeed style");
   for (const bad of [
     "none",
     "signals",
