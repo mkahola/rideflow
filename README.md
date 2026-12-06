@@ -94,4 +94,4 @@ Deploying the Worker for this:
   end of `css/app.css`) so rotating it with your heading never shows blank
   corners; the camera maths in `js/app.js` use the visible screen size
   (`visibleMapSize()`). Default navigation zoom is `navMinZoom()` (per base map) and the zoom
-  change near turns is `TURN_ZOOM_DELTA` (0 = none).
+  change near turns is `TURN_ZOOM_DELTA` (3 = three levels closer, capped at zoom 19; 0 = none).

@@ -342,12 +342,17 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   fix(24.0225); // ~139 m
   fix(24.0238); // ~67 m
   fix(24.0246); // ~30 m
-  // Default navigation zoom is 17 and approaching a turn does not change it.
+  // Default navigation zoom is 17. Within 150 m of a turn the camera zooms in
+  // by TURN_ZOOM_DELTA (3), capped at zoom 19.
   const zooms = mapCalls.setView.map((c) => c.z);
   assert.ok(zooms.length > 0, "camera updated");
   assert.ok(
-    zooms.every((z) => z === 17),
-    `zoom stays at 17, got ${[...new Set(zooms)]}`,
+    zooms.includes(19),
+    `zooms in near the turn, got ${[...new Set(zooms)]}`,
+  );
+  assert.ok(
+    zooms.every((z) => z === 17 || z === 19),
+    `only base and turn zoom, got ${[...new Set(zooms)]}`,
   );
   assert.ok(
     spoken.includes("In 200 meters, Turn right onto Main"),
