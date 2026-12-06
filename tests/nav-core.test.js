@@ -464,3 +464,38 @@ test("speedQueryChunks: covers the route in overlapping chunks", () => {
   assert.deepEqual(chunks.at(-1).at(-1), [60.2, 24.9]);
   assert.deepEqual(speedQueryChunks([[24, 60]], [0]), []);
 });
+
+import { overpassSpeedQuery, waysFromOverpass } from "../js/nav-core.js";
+test("overpassSpeedQuery / waysFromOverpass", () => {
+  const q = overpassSpeedQuery([
+    [60.2, 24.9],
+    [60.21, 24.9],
+  ]);
+  assert.ok(q.includes("way(around:25,60.20000,24.90000,60.21000,24.90000)"));
+  assert.ok(q.includes('["highway"][~"^(zone:)?maxspeed$"~"."]'));
+  const ways = waysFromOverpass({
+    elements: [
+      {
+        type: "way",
+        tags: { maxspeed: "50" },
+        geometry: [
+          { lat: 60.2000001, lon: 24.9 },
+          { lat: 60.201, lon: 24.9 },
+        ],
+      },
+      {
+        type: "way",
+        tags: { "zone:maxspeed": "FI:30" },
+        geometry: [{ lat: 60.2, lon: 24.9 }],
+      },
+      { type: "way", tags: { highway: "x" }, geometry: [] },
+      { type: "node", tags: { maxspeed: "50" } },
+    ],
+  });
+  assert.deepEqual(
+    ways.map((w) => w.s),
+    ["50", "FI:30"],
+  );
+  assert.deepEqual(ways[0].g[0], [60.2, 24.9]);
+  assert.deepEqual(waysFromOverpass(null), []);
+});

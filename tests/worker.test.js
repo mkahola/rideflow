@@ -369,3 +369,64 @@ test("maxspeed: when every Overpass server fails the error says which and why", 
     /Overpass failed\. overpass\.private\.coffee answered 504: too busy/,
   );
 });
+
+test("maxspeed: a 200 answer that is not JSON, or only a remark, moves on to the next server", async () => {
+  const hosts = [];
+  stubFetch((u) => {
+    hosts.push(new URL(String(u)).host);
+    if (hosts.length === 1)
+      return new Response("<html><body>Too many requests</body></html>", {
+        status: 200,
+      });
+    if (hosts.length === 2)
+      return new Response(
+        JSON.stringify({
+          remark: "runtime error: Query timed out",
+          elements: [],
+        }),
+        { status: 200 },
+      );
+    return overpassJson([
+      {
+        type: "way",
+        tags: { maxspeed: "60" },
+        geometry: [
+          { lat: 60.2, lon: 24.9 },
+          { lat: 60.201, lon: 24.9 },
+        ],
+      },
+    ]);
+  });
+  const res = await worker.fetch(
+    speedReq({
+      points: [
+        [60.2, 24.9],
+        [60.21, 24.9],
+      ],
+    }),
+    env(),
+  );
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).ways[0].s, "60");
+  assert.equal(hosts.length, 3);
+});
+
+test("maxspeed: when all servers send garbage the message shows what they sent", async () => {
+  stubFetch(
+    () =>
+      new Response("<html><body>Please slow down</body></html>", {
+        status: 200,
+      }),
+  );
+  const res = await worker.fetch(
+    speedReq({
+      points: [
+        [60.2, 24.9],
+        [60.21, 24.9],
+      ],
+    }),
+    env(),
+  );
+  assert.equal(res.status, 502);
+  assert.match(await res.text(), /sent invalid data: Please slow down/);
+});

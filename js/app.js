@@ -10,6 +10,8 @@ import {
   getTurnArrow,
   haversine,
   matchSpeedLimits,
+  overpassSpeedQuery,
+  waysFromOverpass,
   navPrompt,
   normalizePromptLang,
   offsetCoordinate,
@@ -1567,6 +1569,63 @@ function showSpeedLimit(limit) {
   sign.classList.toggle("unknown", !limit);
   sign.classList.toggle("long", String(limit).length > 2);
 }
+// Roads with speed limits near a polyline. First through the Worker; when that
+// fails (Overpass often refuses requests from shared cloud addresses) the
+// phone asks the public Overpass servers itself.
+const OVERPASS_DIRECT = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+];
+async function fetchSpeedWays(points) {
+  let viaWorker = "";
+  try {
+    const res = await fetch(`${ORS_PROXY}/maxspeed`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ points }),
+    });
+    if (res.ok) return (await res.json()).ways || [];
+    const body = await res.json().catch(() => null);
+    viaWorker = body?.error?.message || `HTTP ${res.status}`;
+  } catch (err) {
+    viaWorker = err instanceof TypeError ? "no connection" : err.message;
+  }
+  let direct = "";
+  for (const endpoint of OVERPASS_DIRECT) {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: `data=${encodeURIComponent(overpassSpeedQuery(points))}`,
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        direct = `${new URL(endpoint).host} answered ${res.status}`;
+        continue;
+      }
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        direct = `${new URL(endpoint).host} sent invalid data: ${text
+          .replace(/<[^>]*>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 60)}`;
+        continue;
+      }
+      if (data.remark && !(data.elements || []).length) {
+        direct = `${new URL(endpoint).host}: ${String(data.remark).slice(0, 60)}`;
+        continue;
+      }
+      return waysFromOverpass(data);
+    } catch (err) {
+      direct = `${new URL(endpoint).host}: ${err instanceof TypeError ? "blocked or no connection" : err.message}`;
+    }
+  }
+  throw Error(`Worker: ${viaWorker.slice(0, 90)} · Direct: ${direct}`);
+}
 let speedLimitNote = "Speed limit unknown"; // shown as the sign's tooltip
 async function loadSpeedLimits() {
   if (!routeData) return null;
@@ -1587,16 +1646,7 @@ async function loadSpeedLimits() {
   for (let i = 0; i < chunks.length; i++) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await fetch(`${ORS_PROXY}/maxspeed`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ points: chunks[i] }),
-        });
-        if (!res.ok) {
-          const body = await res.json().catch(() => null);
-          throw Error(body?.error?.message || `HTTP ${res.status}`);
-        }
-        ways.push(...((await res.json()).ways || []));
+        ways.push(...(await fetchSpeedWays(chunks[i])));
         lastError = "";
         break;
       } catch (err) {
