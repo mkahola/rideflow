@@ -1363,6 +1363,7 @@ function startNavigationMode({ simulate = false } = {}) {
   navProgrammaticZoom = null;
   window.lastFix = null;
   window.lastMapHeading = null;
+  stopHeadingEase();
   const coords = prepareNavProgress();
   $("#navBanner").hidden = false;
   $("#mapstatus").textContent = simulate
@@ -1536,6 +1537,83 @@ document.addEventListener("visibilitychange", () => {
   if ((navActive || navStarting) && document.visibilityState === "visible")
     requestScreenWakeLock();
 });
+// Smooth map rotation. The target heading (route bearing or GPS heading) is
+// followed by an eased animation, so a corner turns the map over ~1 s instead
+// of snapping it. Every animation frame the camera centre is recomputed from
+// the current heading, which keeps the rider arrow fixed on the screen while
+// the map turns under it.
+const HEADING_DEADBAND_DEG = 3; // ignore GPS heading jitter smaller than this
+const HEADING_TAU_S = 0.3; // easing time constant
+const HEADING_MAX_DEG_PER_S = 110;
+const HEADING_FRAME_MS = 33; // ~30 fps is plenty and kinder to phones
+let headingFrame = 0,
+  headingLastTick = 0,
+  headingLastApply = 0;
+function navCameraTarget(lat, lon, heading, zoom) {
+  const size = visibleMapSize(),
+    targetY = Math.min(size.y * RIDER_SCREEN_Y, size.y - 18),
+    metersPerPixel =
+      (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
+  return offsetCoordinate(
+    lat,
+    lon,
+    heading ?? 0,
+    (targetY - size.y / 2) * metersPerPixel,
+  );
+}
+function applyHeading(heading) {
+  const marker = window.riderMarker;
+  if (!marker) return;
+  window.lastMapHeading = heading;
+  if (map._panAnim?._inProgress || map._animatingZoom || map._flyToFrame)
+    map.stop?.();
+  const at = marker.getLatLng(),
+    zoom = map.getZoom();
+  navCameraUpdating = true;
+  try {
+    map.setView(navCameraTarget(at.lat, at.lng, heading, zoom), zoom, {
+      animate: false,
+    });
+    if (typeof map.setBearing === "function") map.setBearing(-heading);
+    else if (typeof map.setHeading === "function") map.setHeading(heading);
+    map._commitRotatePan?.();
+  } finally {
+    navCameraUpdating = false;
+  }
+  const arrowEl = marker.getElement?.()?.querySelector(".location-arrow");
+  if (arrowEl && window.lastFix) {
+    const mapBearing = map.getBearing?.() ?? 0;
+    const dir = window.navArrowDirection ?? heading;
+    arrowEl.style.transform = `rotate(${(dir + mapBearing + 360) % 360}deg)`;
+  }
+}
+function easeHeading() {
+  if (headingFrame) return;
+  headingLastTick = performance.now();
+  headingFrame = requestAnimationFrame(stepHeading);
+}
+function stepHeading(now) {
+  headingFrame = 0;
+  const target = window.navTargetHeading,
+    current = window.lastMapHeading;
+  if (!navActive || target == null || current == null) return;
+  const delta = ((target - current + 540) % 360) - 180;
+  if (Math.abs(delta) < 0.2) return;
+  headingFrame = requestAnimationFrame(stepHeading);
+  if (now - headingLastApply < HEADING_FRAME_MS) return;
+  const dt = Math.min(0.1, (now - headingLastTick) / 1000);
+  headingLastTick = now;
+  headingLastApply = now;
+  const eased = delta * (1 - Math.exp(-dt / HEADING_TAU_S)),
+    limit = HEADING_MAX_DEG_PER_S * dt,
+    step = Math.max(-limit, Math.min(limit, eased));
+  applyHeading((current + step + 360) % 360);
+}
+function stopHeadingEase() {
+  if (headingFrame) cancelAnimationFrame(headingFrame);
+  headingFrame = 0;
+  window.navTargetHeading = null;
+}
 function updatePositionMarker(
   lat,
   lon,
@@ -1597,17 +1675,20 @@ function updatePositionMarker(
     window.riderAnimationFrame = requestAnimationFrame(animate);
   }
   window.lastFix = [lon, lat];
+  window.navArrowDirection = direction;
   let bearingChanged = false,
     nextHeading = null;
   if (navActive) {
     let prior = window.lastMapHeading;
     if (prior == null) {
       nextHeading = direction;
+      window.navTargetHeading = direction;
     } else {
-      let delta = ((direction - prior + 540) % 360) - 180;
-      if (Math.abs(delta) >= 18) {
-        nextHeading = (prior + delta * 0.65 + 360) % 360;
-      }
+      // The map is turned smoothly towards this target by easeHeading().
+      const target = window.navTargetHeading ?? prior;
+      const delta = ((direction - target + 540) % 360) - 180;
+      if (Math.abs(delta) >= HEADING_DEADBAND_DEG)
+        window.navTargetHeading = direction;
     }
     if (nextHeading !== null) {
       window.lastMapHeading = nextHeading;
@@ -1639,6 +1720,7 @@ function updatePositionMarker(
       arrowEl.style.transform = `rotate(${arrowRotation}deg)`;
     }
   }
+  if (navActive && !rotateMap) easeHeading();
   return { bearingChanged, direction, nextHeading };
 }
 function onNavPosition(pos) {
@@ -1755,16 +1837,11 @@ function onNavPosition(pos) {
         ? Math.min(Math.max(navBaseZoom + TURN_ZOOM_DELTA, 1), 19)
         : navBaseZoom,
     mapSize = visibleMapSize(),
-    targetY = Math.min(mapSize.y * RIDER_SCREEN_Y, mapSize.y - 18),
-    metersPerPixel =
-      (156543.03392 * Math.cos((markerCoordinate[1] * Math.PI) / 180)) /
-      Math.pow(2, targetZoom),
-    lookAhead = (targetY - mapSize.y / 2) * metersPerPixel,
-    cameraTarget = offsetCoordinate(
+    cameraTarget = navCameraTarget(
       markerCoordinate[1],
       markerCoordinate[0],
       window.lastMapHeading ?? 0,
-      lookAhead,
+      targetZoom,
     ),
     cameraAccuracy = Number(pos.coords.accuracy) || 20,
     cameraDeadband = Math.max(25, Math.min(45, cameraAccuracy * 0.9));
@@ -1788,7 +1865,10 @@ function onNavPosition(pos) {
     } finally {
       navCameraUpdating = false;
     }
-  } else if (map.distance(map.getCenter(), cameraTarget) > cameraDeadband) {
+  } else if (
+    !headingFrame &&
+    map.distance(map.getCenter(), cameraTarget) > cameraDeadband
+  ) {
     const panePos =
       typeof map._getMapPanePos === "function" ? map._getMapPanePos() : null;
     const maxPaneDrift = Math.max(128, Math.min(mapSize.x, mapSize.y) * 0.45);
@@ -1956,6 +2036,7 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   }
   if (typeof map._commitRotatePan === "function") map._commitRotatePan();
   window.lastMapHeading = null;
+  stopHeadingEase();
   const arrowEl = window.riderMarker
     ?.getElement?.()
     ?.querySelector(".location-arrow");
