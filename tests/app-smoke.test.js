@@ -273,6 +273,29 @@ function fakeRoute(coords, language = "en") {
   };
 }
 globalThis.fetch = async (url, opts) => {
+  if (String(url).endsWith("/maxspeed"))
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ways: [
+          {
+            s: "50",
+            g: [
+              [60.0, 23.99],
+              [60.0, 24.025],
+            ],
+          },
+          {
+            s: "80",
+            g: [
+              [60.0, 24.025],
+              [60.0, 24.06],
+            ],
+          },
+        ],
+      }),
+    };
   const req = JSON.parse(opts.body);
   fetchCalls.push(req);
   return {
@@ -342,6 +365,11 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   fix(24.0225); // ~139 m
   fix(24.0238); // ~67 m
   fix(24.0246); // ~30 m
+  assert.equal(
+    els["#speedLimit"].textContent,
+    "50",
+    "speed limit sign before the turn",
+  );
   // Default navigation zoom is 17. Within 150 m of a turn the camera zooms in
   // by TURN_ZOOM_DELTA (3), capped at zoom 19.
   const zooms = mapCalls.setView.map((c) => c.z);
@@ -365,6 +393,11 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   // 3. After the turn there are no more turns.
   fix(24.0262);
   assert.equal(els["#navInstruction"].textContent, "Continue along the route");
+  assert.equal(
+    els["#speedLimit"].textContent,
+    "80",
+    "limit changes after the turn",
+  );
 
   // 4. Riding away from the route triggers a reroute that drops the passed stop.
   for (let i = 0; i < 5; i++) fix(24.03, 60.01);

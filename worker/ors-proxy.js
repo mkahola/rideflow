@@ -4,6 +4,7 @@
 //   POST /v2/directions/driving-car/geojson
 //   GET  /geocode/autocomplete
 //   GET  /geocode/search
+//   POST /maxspeed                (speed limits near a route, from OpenStreetMap)
 //   GET  /tiles/{z}/{x}/{y}.png   (National Land Survey of Finland map tiles)
 //
 // What it adds over a plain pass-through:
@@ -28,12 +29,19 @@
 // clients, so this stops casual reuse of your key from other websites, not a
 // determined abuser. Pair it with the rate limit and ORS quota alerts.
 
-const ORS = "https://api.openrouteservice.org";
+// api.openrouteservice.org was shut down in Nov 2026 (it answers 410 Gone).
+// HeiGIT moved the services: directions to .../openrouteservice, geocoding
+// (Pelias) to .../pelias/v1. Our /geocode/* paths map onto /pelias/v1/*.
+const ORS = "https://api.heigit.org/openrouteservice";
+const PELIAS = "https://api.heigit.org/pelias/v1";
 const NLS_WMTS =
   "https://avoin-karttakuva.maanmittauslaitos.fi/avoin/wmts/1.0.0";
 const NLS_MAX_ZOOM = 16; // open WMTS, WGS84 Pseudo-Mercator
 const TILE_PATH = /^\/tiles\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/;
 const LAYER_NAME = /^[a-z_]{3,40}$/;
+const OVERPASS = "https://overpass-api.de/api/interpreter";
+const MAX_SPEED_POINTS = 60;
+const MAX_SPEED_WAYS = 3000;
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_WAYPOINTS = 50;
 const GEOCODE_PARAMS = [
@@ -62,11 +70,21 @@ function json(status, body, origin) {
   });
 }
 
+function tileError(status, message, origin) {
+  const res = json(status, { error: { message } }, origin);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}
+
 async function nlsTile(match, env, origin) {
   const [z, x, y] = match.slice(1).map(Number);
   const layer = env.NLS_LAYER || "maastokartta";
   if (!LAYER_NAME.test(layer))
-    return json(500, { error: { message: "Bad NLS_LAYER." } }, origin);
+    return tileError(
+      500,
+      `NLS_LAYER "${layer}" is not valid: use only lowercase letters and _, with no quotes or spaces.`,
+      origin,
+    );
   if (!env.NLS_API_KEY)
     return json(
       503,
@@ -80,18 +98,117 @@ async function nlsTile(match, env, origin) {
     `${NLS_WMTS}/${layer}/default/WGS84_Pseudo-Mercator/${z}/${y}/${x}.png`,
   );
   target.searchParams.set("api-key", env.NLS_API_KEY);
-  const upstream = await fetch(target, {
-    headers: { Accept: "image/png" },
-    // Cloudflare edge cache: fewer requests to the (rate-limited) open service.
-    cf: { cacheEverything: true, cacheTtl: 86400 },
-  });
+  let upstream;
+  try {
+    upstream = await fetch(target, {
+      headers: { Accept: "image/png" },
+      // Cloudflare edge cache: fewer requests to the (rate-limited) open service.
+      cf: { cacheEverything: true, cacheTtl: 86400 },
+    });
+  } catch (err) {
+    return tileError(
+      502,
+      `Could not reach the NLS tile service: ${err.message}`,
+      origin,
+    );
+  }
+  if (!upstream.ok) {
+    // Say what NLS answered, so a wrong key or layer is visible in the browser's
+    // Network tab. The key is never part of the message.
+    const text = (await upstream.text().catch(() => "")).slice(0, 200);
+    return tileError(
+      upstream.status === 404 ? 404 : 502,
+      `NLS answered ${upstream.status} for layer "${layer}": ${text.replace(/api-key=[^&\s"]+/gi, "api-key=***")}`,
+      origin,
+    );
+  }
   // Only whitelisted headers go back: never the upstream's, and never the key.
-  const headers = {
-    "Content-Type": upstream.headers.get("Content-Type") || "image/png",
-    "Cache-Control": upstream.ok ? "public, max-age=86400" : "no-store",
-    ...corsHeaders(origin),
-  };
-  return new Response(upstream.body, { status: upstream.status, headers });
+  return new Response(upstream.body, {
+    status: 200,
+    headers: {
+      "Content-Type": upstream.headers.get("Content-Type") || "image/png",
+      "Cache-Control": "public, max-age=86400",
+      ...corsHeaders(origin),
+    },
+  });
+}
+
+// Roads with a maxspeed tag within 25 m of a polyline of points, from the
+// public Overpass API. Returns { ways: [{ s: "50", g: [[lat, lon], ...] }] }.
+async function maxSpeed(request, origin) {
+  const raw = await request.text();
+  if (raw.length > MAX_BODY_BYTES)
+    return json(413, { error: { message: "Request too large." } }, origin);
+  let points;
+  try {
+    points = JSON.parse(raw).points;
+  } catch {
+    return json(400, { error: { message: "Invalid JSON." } }, origin);
+  }
+  const ok =
+    Array.isArray(points) &&
+    points.length >= 2 &&
+    points.length <= MAX_SPEED_POINTS &&
+    points.every(
+      (p) =>
+        Array.isArray(p) &&
+        p.length === 2 &&
+        Math.abs(p[0]) <= 90 &&
+        Math.abs(p[1]) <= 180 &&
+        p.every(Number.isFinite),
+    );
+  if (!ok)
+    return json(
+      400,
+      {
+        error: { message: `Need 2 to ${MAX_SPEED_POINTS} [lat, lon] points.` },
+      },
+      origin,
+    );
+  const line = points.map(([la, lo]) => `${la.toFixed(5)},${lo.toFixed(5)}`);
+  const query = `[out:json][timeout:25];way(around:25,${line.join(",")})["highway"]["maxspeed"];out tags geom ${MAX_SPEED_WAYS};`;
+  let upstream;
+  try {
+    upstream = await fetch(OVERPASS, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "rideflow-proxy (https://route.planroute.fi)",
+      },
+      body: `data=${encodeURIComponent(query)}`,
+    });
+  } catch (err) {
+    return json(
+      502,
+      { error: { message: `Overpass unreachable: ${err.message}` } },
+      origin,
+    );
+  }
+  if (!upstream.ok)
+    return json(
+      502,
+      { error: { message: `Overpass answered ${upstream.status}.` } },
+      origin,
+    );
+  let data;
+  try {
+    data = await upstream.json();
+  } catch {
+    return json(
+      502,
+      { error: { message: "Overpass sent invalid data." } },
+      origin,
+    );
+  }
+  const ways = (data.elements || [])
+    .filter(
+      (e) => e.type === "way" && e.tags?.maxspeed && Array.isArray(e.geometry),
+    )
+    .map((e) => ({
+      s: String(e.tags.maxspeed).slice(0, 20),
+      g: e.geometry.map((n) => [+n.lat.toFixed(5), +n.lon.toFixed(5)]),
+    }));
+  return json(200, { ways }, origin);
 }
 
 export default {
@@ -118,6 +235,9 @@ export default {
       if (!success)
         return json(429, { error: { message: "Too many requests." } }, origin);
     }
+
+    if (request.method === "POST" && url.pathname === "/maxspeed")
+      return maxSpeed(request, origin);
 
     if (
       request.method === "POST" &&
@@ -163,7 +283,9 @@ export default {
       (url.pathname === "/geocode/autocomplete" ||
         url.pathname === "/geocode/search")
     ) {
-      const target = new URL(`${ORS}${url.pathname}`);
+      const target = new URL(
+        `${PELIAS}${url.pathname.replace(/^\/geocode/, "")}`,
+      );
       for (const name of GEOCODE_PARAMS)
         if (url.searchParams.has(name))
           target.searchParams.set(name, url.searchParams.get(name));

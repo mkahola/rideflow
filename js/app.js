@@ -9,6 +9,7 @@ import {
   formatTime,
   getTurnArrow,
   haversine,
+  matchSpeedLimits,
   navPrompt,
   normalizePromptLang,
   offsetCoordinate,
@@ -16,6 +17,8 @@ import {
   sampleGpxPoints,
   snapToRoute,
   speechLocale,
+  speedLimitAt,
+  speedQueryChunks,
   stepIcon,
   turnInstruction,
 } from "./nav-core.js";
@@ -89,6 +92,10 @@ let stops = [
   arrivalTimer = null,
   rerouting = false,
   lastRerouteAt = 0;
+// Speed limits of the current route: [[startMeters, km/h | 0], ...] (see
+// the speed limit sign section further down).
+let speedLimits = null,
+  speedLimitLoad = 0;
 const REROUTE_AFTER_FIXES = 5;
 const REROUTE_COOLDOWN_MS = 20000;
 const ARRIVAL_M = 30;
@@ -312,6 +319,8 @@ function clearRoute(preserveNavigation = false) {
     routeCoreLayer = null;
   }
   routeData = null;
+  speedLimits = null;
+  speedLimitLoad++;
   navSteps = [];
   $("#distance").textContent = "—";
   $("#duration").textContent = "—";
@@ -1079,6 +1088,8 @@ async function buildRoute({
     }
     if (serial !== routeBuildSerial) return;
     applyRoute(data, { fit: !startNavigation && fit });
+    if (data === savedRoute?.routeData)
+      speedLimits = savedRoute.speedLimits ?? null;
     if (data !== savedRoute?.routeData) notify("Route ready · ride safe");
     if (startNavigation) startNavigationMode();
   } catch (e) {
@@ -1180,7 +1191,10 @@ async function saveOfflineMap() {
   offlineJob = ctrl;
   offlineButtons();
   setOfflineProgress(0, plan.count);
+  $("#offlineInfo").textContent = "Looking up speed limits…";
+  const limits = speedLimits ?? (await loadSpeedLimits());
   const meta = {
+    speedLimits: limits,
     name: `${stops[0].name} → ${stops.at(-1).name}`,
     stops: stops.map(({ name, lat, lon, type }) => ({ name, lat, lon, type })),
     routeData,
@@ -1227,6 +1241,7 @@ async function loadSavedRoute() {
   }
   draw(false);
   applyRoute(savedRoute.routeData, { fit: true });
+  speedLimits = savedRoute.speedLimits ?? null;
   $("#navigateBtn").disabled = false;
   $("#simulateBtn").disabled = false;
   offlineButtons();
@@ -1358,12 +1373,14 @@ function startNavigationMode({ simulate = false } = {}) {
   navStarting = false;
   navActive = true;
   document.body.classList.add("navigation-active");
+  if (!speedLimits) loadSpeedLimits();
   requestScreenWakeLock();
   navBaseZoom = Math.min(Math.max(map.getZoom(), navMinZoom()), 19);
   navProgrammaticZoom = null;
   window.lastFix = null;
   window.lastMapHeading = null;
   stopHeadingEase();
+  showSpeedLimit(null);
   const coords = prepareNavProgress();
   $("#navBanner").hidden = false;
   $("#mapstatus").textContent = simulate
@@ -1537,6 +1554,46 @@ document.addEventListener("visibilitychange", () => {
   if ((navActive || navStarting) && document.visibilityState === "visible")
     requestScreenWakeLock();
 });
+// ---- Speed limit sign -------------------------------------------------------
+// Limits come from OpenStreetMap through the Worker (/maxspeed) and are
+// matched to the route once; during navigation the sign just looks up the
+// rider's distance along the route, so it needs no network and is saved with
+// the offline route.
+function showSpeedLimit(limit) {
+  const sign = $("#limitSign"),
+    label = $("#speedLimit");
+  if (!sign || !label) return;
+  label.textContent = limit ? String(limit) : "–";
+  sign.classList.toggle("unknown", !limit);
+  sign.classList.toggle("long", String(limit).length > 2);
+}
+async function loadSpeedLimits() {
+  if (!routeData) return null;
+  const serial = ++speedLimitLoad,
+    coords = routeData.features[0].geometry.coordinates,
+    cumulative = buildCumulative(coords),
+    chunks = speedQueryChunks(coords, cumulative),
+    ways = [];
+  const compute = () => matchSpeedLimits(coords, cumulative, ways);
+  for (let i = 0; i < chunks.length; i++) {
+    try {
+      const res = await fetch(`${ORS_PROXY}/maxspeed`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ points: chunks[i] }),
+      });
+      if (!res.ok) throw Error(`HTTP ${res.status}`);
+      ways.push(...((await res.json()).ways || []));
+    } catch {
+      // Offline or Overpass busy: keep going, the sign shows "–" for gaps.
+    }
+    if (serial !== speedLimitLoad) return null; // route changed meanwhile
+    if (i === 0 && chunks.length > 1) speedLimits = compute(); // usable early
+    await new Promise((r) => setTimeout(r, 150)); // be gentle on the service
+  }
+  speedLimits = compute();
+  return speedLimits;
+}
 // Smooth map rotation. The target heading (route bearing or GPS heading) is
 // followed by an eased animation, so a corner turns the map over ~1 s instead
 // of snapping it. Every animation frame the camera centre is recomputed from
@@ -1793,6 +1850,7 @@ function onNavPosition(pos) {
     { rotateMap: false },
   );
   const along = lastRouteAlongMeters;
+  showSpeedLimit(offRouteActive ? null : speedLimitAt(speedLimits, along));
   const routeLength = routeCumulative[routeCumulative.length - 1] || 0;
   if (arrived || (!offRouteActive && routeLength - along <= ARRIVAL_M)) {
     if (!arrived) {
@@ -2037,6 +2095,7 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   if (typeof map._commitRotatePan === "function") map._commitRotatePan();
   window.lastMapHeading = null;
   stopHeadingEase();
+  showSpeedLimit(null);
   const arrowEl = window.riderMarker
     ?.getElement?.()
     ?.querySelector(".location-arrow");

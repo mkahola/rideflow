@@ -118,11 +118,36 @@ test("tile: not configured -> 503 without calling upstream", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("tile: upstream errors are passed on but never cached", async () => {
-  stubFetch(() => new Response("busy", { status: 503 }));
+test("tile: upstream errors are explained, never cached, and never leak the key", async () => {
+  stubFetch(
+    () => new Response("denied api-key=SECRETKEY here", { status: 403 }),
+  );
   const res = await worker.fetch(tileReq("/tiles/10/1/1.png"), env());
-  assert.equal(res.status, 503);
+  assert.equal(res.status, 502);
   assert.equal(res.headers.get("Cache-Control"), "no-store");
+  const body = await res.text();
+  assert.match(body, /NLS answered 403 for layer \\"maastokartta\\"/);
+  assert.ok(!body.includes("SECRETKEY"));
+  assert.equal(res.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+});
+
+test("tile: an unreachable NLS service gives a readable 502, not a crash", async () => {
+  stubFetch(() => {
+    throw new TypeError("connection refused");
+  });
+  const res = await worker.fetch(tileReq("/tiles/10/1/1.png"), env());
+  assert.equal(res.status, 502);
+  assert.match(await res.text(), /Could not reach the NLS tile service/);
+});
+
+test("tile: a bad NLS_LAYER value names the problem", async () => {
+  stubFetch(() => png());
+  const res = await worker.fetch(
+    tileReq("/tiles/10/1/1.png"),
+    env({ NLS_LAYER: '"maastokartta"' }),
+  );
+  assert.equal(res.status, 500);
+  assert.match(await res.text(), /NLS_LAYER/);
 });
 
 test("tile requests skip the rate limiter, other routes use it", async () => {
@@ -156,4 +181,142 @@ test("existing routes still work: unknown path 404, directions validated", async
     env(),
   );
   assert.equal(bad.status, 400);
+});
+
+test("routing and place search use the HeiGIT hosts (the old ORS host answers 410)", async () => {
+  const urls = [];
+  stubFetch((u) => (urls.push(String(u)), new Response("{}", { status: 200 })));
+  await worker.fetch(tileReq("/geocode/search?text=Lasihytti&size=3"), env());
+  await worker.fetch(tileReq("/geocode/autocomplete?text=Pest"), env());
+  await worker.fetch(
+    new Request("https://w.example/v2/directions/driving-car/geojson", {
+      method: "POST",
+      headers: { Origin: ORIGIN },
+      body: JSON.stringify({
+        coordinates: [
+          [24, 60],
+          [24.1, 60.1],
+        ],
+      }),
+    }),
+    env(),
+  );
+  assert.match(urls[0], /^https:\/\/api\.heigit\.org\/pelias\/v1\/search\?/);
+  assert.match(urls[0], /text=Lasihytti/);
+  assert.match(
+    urls[1],
+    /^https:\/\/api\.heigit\.org\/pelias\/v1\/autocomplete\?/,
+  );
+  assert.equal(
+    urls[2],
+    "https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson",
+  );
+  assert.ok(urls.every((u) => !u.includes("api.openrouteservice.org")));
+});
+
+const speedReq = (body, origin = ORIGIN) =>
+  new Request("https://w.example/maxspeed", {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+const overpassJson = (elements) =>
+  new Response(JSON.stringify({ elements }), { status: 200 });
+
+test("maxspeed: queries Overpass around the points and returns compact ways", async () => {
+  let seen;
+  stubFetch((u, init) => {
+    seen = { u: String(u), body: String(init.body) };
+    return overpassJson([
+      {
+        type: "way",
+        tags: { highway: "residential", maxspeed: "30" },
+        geometry: [
+          { lat: 60.2000001, lon: 24.9 },
+          { lat: 60.201, lon: 24.9 },
+        ],
+      },
+      { type: "way", tags: { highway: "x" }, geometry: [] },
+      { type: "node", tags: { maxspeed: "50" } },
+    ]);
+  });
+  const res = await worker.fetch(
+    speedReq({
+      points: [
+        [60.2, 24.9],
+        [60.21, 24.9],
+      ],
+    }),
+    env(),
+  );
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    ways: [
+      {
+        s: "30",
+        g: [
+          [60.2, 24.9],
+          [60.201, 24.9],
+        ],
+      },
+    ],
+  });
+  assert.equal(seen.u, "https://overpass-api.de/api/interpreter");
+  assert.ok(
+    decodeURIComponent(seen.body).includes(
+      "around:25,60.20000,24.90000,60.21000,24.90000",
+    ),
+  );
+});
+
+test("maxspeed: validates input and origin, reports Overpass failures", async () => {
+  stubFetch(() => overpassJson([]));
+  for (const bad of [
+    {},
+    { points: [[60, 24]] },
+    {
+      points: [
+        [100, 24],
+        [60, 24],
+      ],
+    },
+    {
+      points: [
+        ["a", 1],
+        [2, 3],
+      ],
+    },
+    { points: Array(61).fill([60, 24]) },
+  ]) {
+    assert.equal((await worker.fetch(speedReq(bad), env())).status, 400);
+  }
+  assert.equal(
+    (
+      await worker.fetch(
+        speedReq(
+          {
+            points: [
+              [60, 24],
+              [60.1, 24],
+            ],
+          },
+          "https://evil.example",
+        ),
+        env(),
+      )
+    ).status,
+    403,
+  );
+  stubFetch(() => new Response("busy", { status: 429 }));
+  const res = await worker.fetch(
+    speedReq({
+      points: [
+        [60, 24],
+        [60.1, 24],
+      ],
+    }),
+    env(),
+  );
+  assert.equal(res.status, 502);
+  assert.match(await res.text(), /Overpass answered 429/);
 });

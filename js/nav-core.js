@@ -429,3 +429,160 @@ export function tilesForCorridor(
 // so the UI shows this with a "≈".
 export const APPROX_TILE_BYTES = 30000;
 export const estimateTileBytes = (count) => count * APPROX_TILE_BYTES;
+
+// ---- Speed limits (from OpenStreetMap `maxspeed` tags) ----------------------
+
+// OSM maxspeed tag -> km/h, or null when it is not a plain limit we can show.
+export function parseMaxspeed(tag) {
+  const v = String(tag ?? "")
+    .trim()
+    .toLowerCase();
+  if (/^\d{2,3}$/.test(v)) {
+    const n = Number(v);
+    return n >= 5 && n <= 140 ? n : null;
+  }
+  if (/^(\d{2,3})\s*km\/h$/.test(v)) return parseMaxspeed(v.split(/\s/)[0]);
+  // Finnish defaults that OSM mappers sometimes use instead of a number.
+  const named = { "fi:urban": 50, "fi:rural": 80, "fi:motorway": 120 };
+  return named[v] ?? null;
+}
+
+// Point of the route at `meters` from its start, plus the local bearing.
+function routePointAt(coords, cumulative, meters, hint) {
+  let i = hint.i;
+  while (i < coords.length - 2 && cumulative[i + 1] < meters) i++;
+  hint.i = i;
+  const a = coords[i],
+    b = coords[i + 1],
+    len = Math.max(0.001, cumulative[i + 1] - cumulative[i]),
+    f = Math.max(0, Math.min(1, (meters - cumulative[i]) / len));
+  return {
+    lon: a[0] + (b[0] - a[0]) * f,
+    lat: a[1] + (b[1] - a[1]) * f,
+    bearing: bearingDegrees(a, b),
+  };
+}
+
+// Points ([lat, lon]) along the route, grouped in chunks of about `chunkM`
+// metres, for asking OSM which roads are there. Chunks share an end point.
+export function speedQueryChunks(
+  coords,
+  cumulative,
+  { chunkM = 8000, stepM = 250 } = {},
+) {
+  const total = cumulative[cumulative.length - 1] || 0;
+  if (coords.length < 2 || total <= 0) return [];
+  const hint = { i: 0 },
+    chunks = [];
+  let current = [];
+  let chunkStart = 0;
+  for (let m = 0; ; m = Math.min(total, m + stepM)) {
+    const p = routePointAt(coords, cumulative, m, hint);
+    current.push([+p.lat.toFixed(5), +p.lon.toFixed(5)]);
+    const last = m >= total;
+    if (m - chunkStart >= chunkM || last) {
+      if (current.length >= 2) chunks.push(current);
+      current = [current.at(-1)];
+      chunkStart = m;
+    }
+    if (last) break;
+  }
+  return chunks.filter((c) => c.length >= 2);
+}
+
+// Matches the route against OSM ways ({ s: maxspeed tag, g: [[lat, lon], ...] })
+// and returns run-length limits [[startMeters, limitKmh | 0], ...]
+// (0 = unknown). A way only counts when it is close to the route and runs in
+// about the same direction, so a parallel service road does not win.
+export function matchSpeedLimits(
+  coords,
+  cumulative,
+  ways,
+  { stepM = 40, maxDistM = 20, maxAngle = 35 } = {},
+) {
+  const total = cumulative[cumulative.length - 1] || 0;
+  if (coords.length < 2 || total <= 0) return [];
+  const CELL = 0.002; // degrees, about 220 m
+  const key = (lat, lon) =>
+    `${Math.floor(lat / CELL)}:${Math.floor(lon / CELL)}`;
+  const grid = new Map();
+  for (const way of ways) {
+    const limit = parseMaxspeed(way.s);
+    if (!limit || !Array.isArray(way.g)) continue;
+    for (let i = 0; i + 1 < way.g.length; i++) {
+      const seg = { a: way.g[i], b: way.g[i + 1], limit },
+        pieces = Math.max(
+          1,
+          Math.ceil(
+            haversine([seg.a[1], seg.a[0]], [seg.b[1], seg.b[0]]) / 100,
+          ),
+        );
+      const seen = new Set();
+      for (let k = 0; k <= pieces; k++) {
+        const f = k / pieces,
+          kk = key(
+            seg.a[0] + (seg.b[0] - seg.a[0]) * f,
+            seg.a[1] + (seg.b[1] - seg.a[1]) * f,
+          );
+        if (seen.has(kk)) continue;
+        seen.add(kk);
+        if (!grid.has(kk)) grid.set(kk, []);
+        grid.get(kk).push(seg);
+      }
+    }
+  }
+  const limits = [];
+  const hint = { i: 0 };
+  let previous = -1;
+  for (let m = 0; m <= total; m += stepM) {
+    const p = routePointAt(coords, cumulative, m, hint),
+      kx = Math.floor(p.lon / CELL),
+      ky = Math.floor(p.lat / CELL),
+      mx = 111320 * Math.cos(rad(p.lat)),
+      my = 111320;
+    let best = null,
+      bestD = maxDistM;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++)
+        for (const seg of grid.get(`${ky + dy}:${kx + dx}`) || []) {
+          // planar maths around the point, in metres
+          const ax = (seg.a[1] - p.lon) * mx,
+            ay = (seg.a[0] - p.lat) * my,
+            bx = (seg.b[1] - p.lon) * mx,
+            by = (seg.b[0] - p.lat) * my,
+            vx = bx - ax,
+            vy = by - ay,
+            len2 = vx * vx + vy * vy;
+          if (len2 < 1e-6) continue;
+          const t = Math.max(0, Math.min(1, -(ax * vx + ay * vy) / len2)),
+            d = Math.hypot(ax + vx * t, ay + vy * t);
+          if (d >= bestD) continue;
+          const segBearing = (deg(Math.atan2(vx, vy)) + 360) % 360,
+            diff = Math.abs(((segBearing - p.bearing + 540) % 360) - 180),
+            angle = Math.min(diff, 180 - diff); // roads are two-way
+          if (angle > maxAngle) continue;
+          best = seg;
+          bestD = d;
+        }
+    const limit = best ? best.limit : 0;
+    if (limit !== previous) {
+      limits.push([Math.round(m), limit]);
+      previous = limit;
+    }
+  }
+  return limits;
+}
+
+// Limit (km/h) at `meters` along the route, or null if unknown. A short gap
+// without data keeps the previous limit (`holdM`), longer ones show nothing.
+export function speedLimitAt(limits, meters, holdM = 250) {
+  if (!limits?.length) return null;
+  let idx = -1;
+  for (let i = 0; i < limits.length && limits[i][0] <= meters; i++) idx = i;
+  if (idx < 0) return null;
+  if (limits[idx][1] > 0) return limits[idx][1];
+  const prev = limits[idx - 1];
+  return prev && prev[1] > 0 && meters - limits[idx][0] <= holdM
+    ? prev[1]
+    : null;
+}

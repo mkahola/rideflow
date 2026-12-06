@@ -359,3 +359,107 @@ test("tilesForCorridor: realistic 100 km route stays a sensible size", () => {
   assert.ok(count > 2000 && count < 12000, `count ${count}`);
   assert.ok(estimateTileBytes(count) < 400e6);
 });
+
+// ---- speed limits ----
+import {
+  matchSpeedLimits,
+  parseMaxspeed,
+  speedLimitAt,
+  speedQueryChunks,
+} from "../js/nav-core.js";
+
+test("parseMaxspeed: numbers and Finnish defaults, nothing else", () => {
+  assert.equal(parseMaxspeed("50"), 50);
+  assert.equal(parseMaxspeed(" 80 "), 80);
+  assert.equal(parseMaxspeed("100 km/h"), 100);
+  assert.equal(parseMaxspeed("FI:urban"), 50);
+  assert.equal(parseMaxspeed("FI:rural"), 80);
+  for (const bad of [
+    "none",
+    "signals",
+    "30 mph",
+    "walk",
+    "",
+    null,
+    undefined,
+    "7",
+    "999",
+  ])
+    assert.equal(parseMaxspeed(bad), null, String(bad));
+});
+
+// A straight 3 km route going north from (24.9, 60.20).
+const routeN = Array.from({ length: 31 }, (_, i) => [24.9, 60.2 + i * 0.0009]);
+const cumN = buildCumulative(routeN);
+const wayN = (s, from, to, lon = 24.9) => ({
+  s,
+  g: [
+    [60.2 + from, lon],
+    [60.2 + to, lon],
+  ],
+});
+
+test("matchSpeedLimits: follows the limit along the route", () => {
+  const ways = [wayN("50", -0.001, 0.012), wayN("80", 0.012, 0.03)];
+  const limits = matchSpeedLimits(routeN, cumN, ways);
+  assert.equal(speedLimitAt(limits, 100), 50);
+  assert.equal(speedLimitAt(limits, 2500), 80);
+  // switch happens near 0.012 deg = 1334 m
+  assert.equal(speedLimitAt(limits, 1200), 50);
+  assert.equal(speedLimitAt(limits, 1500), 80);
+});
+
+test("matchSpeedLimits: ignores parallel roads far away and crossing roads", () => {
+  const ways = [
+    wayN("50", -0.001, 0.03),
+    wayN("30", -0.001, 0.03, 24.9007), // ~38 m east, parallel
+    {
+      s: "120",
+      g: [
+        [60.21, 24.89],
+        [60.21, 24.91],
+      ],
+    }, // crossing east-west
+  ];
+  const limits = matchSpeedLimits(routeN, cumN, ways);
+  for (const m of [50, 800, 1112, 1500, 2900])
+    assert.equal(speedLimitAt(limits, m), 50, `at ${m}`);
+});
+
+test("matchSpeedLimits: picks the closer of two overlapping roads", () => {
+  const ways = [
+    wayN("80", -0.001, 0.03, 24.9001),
+    wayN("50", -0.001, 0.03, 24.90005),
+  ];
+  assert.equal(speedLimitAt(matchSpeedLimits(routeN, cumN, ways), 500), 50);
+});
+
+test("speedLimitAt: unknown stretches keep the old limit briefly, then give up", () => {
+  const limits = [
+    [0, 50],
+    [1000, 0],
+    [2000, 80],
+  ];
+  assert.equal(speedLimitAt(limits, 1100), 50, "short gap holds");
+  assert.equal(speedLimitAt(limits, 1600), null, "long gap shows nothing");
+  assert.equal(speedLimitAt(limits, 2100), 80);
+  assert.equal(speedLimitAt([], 5), null);
+  assert.equal(speedLimitAt(null, 5), null);
+  assert.equal(speedLimitAt([[500, 50]], 100), null, "before the first entry");
+});
+
+test("speedQueryChunks: covers the route in overlapping chunks", () => {
+  const long = Array.from({ length: 201 }, (_, i) => [24.9, 60.0 + i * 0.001]);
+  const chunks = speedQueryChunks(long, buildCumulative(long), {
+    chunkM: 5000,
+    stepM: 250,
+  });
+  assert.ok(
+    chunks.length >= 4 && chunks.length <= 6,
+    `chunks ${chunks.length}`,
+  );
+  assert.deepEqual(chunks[0].at(-1), chunks[1][0], "chunks share an end point");
+  assert.ok(chunks.every((c) => c.length >= 2 && c.length <= 40));
+  assert.deepEqual(chunks.at(-1).at(-1), [60.2, 24.9]);
+  assert.deepEqual(speedQueryChunks([[24, 60]], [0]), []);
+});

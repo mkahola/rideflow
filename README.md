@@ -79,6 +79,19 @@ Deploying the Worker for this:
 4. Check the current NLS licence and terms before bulk-saving tiles, and keep
    the attribution (shown on the map) in place.
 
+## Speed limit sign
+
+The bottom left shows your current speed on a white rounded square, and to
+its right a small EU-style sign (red ring, white disc) with the speed limit of
+the road you are on, or a grey "-" when it is unknown. Limits are OSM
+`maxspeed` tags: when navigation starts the app asks the Worker (`POST
+/maxspeed`, which queries the public Overpass API) for the roads along the
+route, matches them to the route once, and then just looks up your distance
+along the route, so it works offline. *Save map for this route* stores the
+limits with the route. Roads without a `maxspeed` tag show "-" (a gap shorter
+than 250 m keeps the previous limit). Seasonal and variable limits are not
+handled.
+
 ## Notes
 
 - Routing uses the ORS `driving-car` profile. ORS has no motorcycle profile, so
