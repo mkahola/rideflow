@@ -45,6 +45,8 @@ const OVERPASS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
+  "https://overpass.openstreetmap.fr/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
 const MAX_SPEED_POINTS = 60;
 const MAX_SPEED_WAYS = 3000;
@@ -186,6 +188,7 @@ async function maxSpeed(request, origin) {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
+          Accept: "application/json",
           "User-Agent": "rideflow-proxy (https://route.planroute.fi)",
         },
         body: `data=${encodeURIComponent(query)}`,

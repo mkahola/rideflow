@@ -366,7 +366,7 @@ test("maxspeed: when every Overpass server fails the error says which and why", 
   assert.equal(res.status, 502);
   assert.match(
     await res.text(),
-    /Overpass failed\. overpass\.private\.coffee answered 504: too busy/,
+    /Overpass failed\. maps\.mail\.ru answered 504: too busy/,
   );
 });
 

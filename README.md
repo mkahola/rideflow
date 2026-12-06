@@ -92,6 +92,23 @@ limits with the route. Roads without a `maxspeed` tag show "-" (a gap shorter
 than 250 m keeps the previous limit). Seasonal and variable limits are not
 handled.
 
+## Trying speed limits on a real road
+
+`npm run try:speedlimits` fetches Kehä III (Kantatie 50) from OpenStreetMap and
+runs the app's speed limit lookup on it, the same way navigation does (Worker
+`/maxspeed`, falling back to Overpass). It prints where the limit changes, the
+share of the road that has a limit at all, and writes `speedlimit-out/limits.html`
+(open it in a browser: the road coloured by limit) and `limits.geojson`.
+
+    npm run try:speedlimits                      # Kehä III, west to east
+    npm run try:speedlimits -- --reverse         # east to west
+    npm run try:speedlimits -- --direct          # skip the Worker, test Overpass only
+    npm run try:speedlimits -- --route my.geojson --min-coverage 0.8
+
+It needs internet access. `--origin` must be one of the Worker's
+`ALLOWED_ORIGINS` (default `http://localhost:8080`); `--proxy` changes the Worker
+URL. The unit tests run it against a fake network (`tests/try-speedlimits.test.js`).
+
 ## Notes
 
 - Routing uses the ORS `driving-car` profile. ORS has no motorcycle profile, so

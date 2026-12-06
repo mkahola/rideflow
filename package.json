@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "serve": "npx serve ."
+    "serve": "npx serve .",
+    "try:speedlimits": "node scripts/try-speedlimits.mjs"
   }
 }
