@@ -1,7 +1,7 @@
 // RIDEFLOW service worker: offline app shell + a capped map-tile cache.
 // Routing and place search always go to the network (never cached).
 // Bump VERSION whenever a shell file changes so clients pick up the update.
-const VERSION = "v6";
+const VERSION = "v7";
 const SHELL_CACHE = `rideflow-shell-${VERSION}`;
 // New name on purpose: older versions stored tiles as opaque responses, and
 // browsers count every opaque response as several MB against the storage
@@ -83,7 +83,11 @@ function safePut(event, cache, request, response, then) {
 async function networkFirst(event, request, fallbackUrl) {
   const cache = await caches.open(SHELL_CACHE);
   try {
-    const res = await fetch(request);
+    // "no-cache": always ask the server whether the file changed. Without it
+    // Chrome may answer from its HTTP cache for minutes or hours, so a new
+    // rideflow.html could be paired with an old css/app.css (the speed badge
+    // then has no styles and ends up below the visible screen).
+    const res = await fetch(request, { cache: "no-cache" });
     if (res.ok) safePut(event, cache, request, res.clone());
     return res;
   } catch (err) {

@@ -43,6 +43,7 @@ async function loadWorker(
     fetchCalls.push({
       url: String(input.url ?? input),
       mode: init?.mode ?? input.mode,
+      cache: init?.cache,
     });
     return fetchImpl(fetchCalls.at(-1));
   };
@@ -61,7 +62,25 @@ async function loadWorker(
       await Promise.all(jobs);
     }
   };
-  return { tile, fetchCalls, matchCalls };
+  const appFile = async (path) => {
+    const jobs = [];
+    let responded;
+    handlers.fetch({
+      request: {
+        method: "GET",
+        url: `http://localhost/${path}`,
+        mode: "same-origin",
+      },
+      respondWith: (p) => (responded = p),
+      waitUntil: (p) => jobs.push(p),
+    });
+    try {
+      return await responded;
+    } finally {
+      await Promise.all(jobs);
+    }
+  };
+  return { tile, appFile, fetchCalls, matchCalls };
 }
 
 const okResponse = () => ({
@@ -163,4 +182,17 @@ test("the offline cache survives service worker activation", async () => {
   const { readFileSync } = await import("node:fs");
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
   assert.match(sw, /new Set\(\[SHELL_CACHE, TILE_CACHE, OFFLINE_CACHE\]\)/);
+});
+
+test("app files are revalidated, never answered from Chrome's HTTP cache", async () => {
+  // Bug: a new rideflow.html was paired with an old css/app.css from the HTTP
+  // cache, so the speed badge had no styles and sat below the visible screen.
+  const w = await loadWorker("app-files", {
+    fetchImpl: async () => okResponse(),
+  });
+  await w.appFile("css/app.css");
+  await w.appFile("js/app.js");
+  const files = w.fetchCalls.filter((c) => /\/(css|js)\//.test(c.url));
+  assert.equal(files.length, 2);
+  for (const c of files) assert.equal(c.cache, "no-cache", c.url);
 });
