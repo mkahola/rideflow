@@ -107,7 +107,7 @@ const SIM_SPEED_KMH = 30; // route simulator speed
 // Zoom change while approaching a turn: 0 = keep the zoom steady,
 // -1 = zoom out one level, +1 = zoom in one level.
 const TURN_ZOOM_DELTA = 1; // zoom in this many levels near a turn (capped at 19)
-const RIDER_SCREEN_Y = 0.75; // rider triangle sits 1/4 above the bottom edge
+const RIDER_SCREEN_Y = 0.7; // rider triangle sits 1/4 above the bottom edge
 // While navigating, anything that would rebuild the route (and therefore end
 // navigation) is blocked, so a stray tap on a bumpy road can't cancel guidance.
 function editingLocked() {
