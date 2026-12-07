@@ -1005,7 +1005,7 @@ function applyRoute(data, { fit = true } = {}) {
   routeLayer = L.geoJSON(f, {
     style: {
       color: "#152018",
-      weight: 11,
+      weight: 12,
       opacity: 0.18,
       lineCap: "round",
       lineJoin: "round",
@@ -1013,8 +1013,8 @@ function applyRoute(data, { fit = true } = {}) {
   }).addTo(map);
   routeCoreLayer = L.geoJSON(f, {
     style: {
-      color: "#0784FF",
-      weight: 7,
+      color: "#0719b8",
+      weight: 10,
       opacity: 0.98,
       lineCap: "round",
       lineJoin: "round",
