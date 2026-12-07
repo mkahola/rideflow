@@ -1183,3 +1183,65 @@ body.navigation-active .leaflet-control-container {
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
+
+/* Turn instructions: twice the size of the first version. Portrait: a wide bar
+   under the top buttons. Landscape: at the bottom, to the right of the speed
+   and speed limit signs. */
+.navbanner {
+  top: 64px;
+  bottom: auto;
+  left: 12px;
+  right: 12px;
+  max-width: 720px;
+  width: auto;
+  height: auto;
+  min-height: 84px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  grid-template-columns: 60px minmax(0, 1fr) auto;
+  gap: 14px;
+  border-radius: 22px;
+}
+.navarrow {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  font-size: 34px;
+}
+.navmain {
+  font-size: 20px;
+  line-height: 1.15;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.navdistance {
+  font-size: 15px;
+  line-height: 1.2;
+  margin-top: 6px;
+  white-space: normal;
+}
+.navcontrols {
+  gap: 8px;
+}
+.navctl {
+  height: 54px;
+  min-width: 54px;
+  font-size: 20px;
+  border-radius: 14px;
+}
+.navctl.stopnav {
+  padding: 0 14px;
+}
+@media (orientation: landscape) {
+  .navbanner {
+    top: auto;
+    bottom: 18px;
+    left: 168px; /* clear of the speed square and the limit sign */
+    right: 84px; /* clear of the zoom buttons */
+    max-width: none;
+    margin: 0;
+  }
+}

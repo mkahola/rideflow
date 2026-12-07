@@ -1051,7 +1051,6 @@ async function buildRoute({
     $("#navigateBtn").disabled = false;
     if (startNavigation) {
       navStarting = false;
-      releaseScreenWakeLock();
       exitAndroidFullscreen();
       $("#navBanner").hidden = true;
     }
@@ -1062,7 +1061,6 @@ async function buildRoute({
     $("#simulateBtn").disabled = true;
     if (startNavigation) {
       navStarting = false;
-      releaseScreenWakeLock();
       exitAndroidFullscreen();
       $("#navBanner").hidden = true;
     }
@@ -1110,7 +1108,6 @@ async function buildRoute({
       notify(e.message);
       if (startNavigation) {
         navStarting = false;
-        releaseScreenWakeLock();
         exitAndroidFullscreen();
         $("#navBanner").hidden = true;
         $("#navInstruction").textContent = "Navigation not started";
@@ -1541,8 +1538,7 @@ document.addEventListener("fullscreenchange", () => {
   setTimeout(scheduleMapResize, 250);
 });
 async function requestScreenWakeLock() {
-  if ((!navActive && !navStarting) || document.visibilityState !== "visible")
-    return;
+  if (document.visibilityState !== "visible") return;
   if (!("wakeLock" in navigator)) {
     showWakeStatus(
       false,
@@ -1555,21 +1551,17 @@ async function requestScreenWakeLock() {
   wakeLockPending = true;
   try {
     const sentinel = await navigator.wakeLock.request("screen");
-    if (
-      (!navActive && !navStarting) ||
-      document.visibilityState !== "visible"
-    ) {
+    if (document.visibilityState !== "visible") {
       await sentinel.release();
       return;
     }
     wakeLockSentinel = sentinel;
-    showWakeStatus(true, "Screen will stay on during navigation");
+    showWakeStatus(true, "Screen stays on while RIDEFLOW is open");
     sentinel.addEventListener(
       "release",
       () => {
         if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
-        if (navActive && document.visibilityState === "visible")
-          requestScreenWakeLock();
+        if (document.visibilityState === "visible") requestScreenWakeLock();
       },
       { once: true },
     );
@@ -1582,23 +1574,26 @@ async function requestScreenWakeLock() {
 }
 function showWakeStatus(active, title) {
   const badge = $("#wakeBadge");
-  badge.hidden = false;
+  badge.hidden = active; // only warn when the screen may go to sleep
   badge.classList.toggle("failed", !active);
   badge.textContent = active ? "SCREEN AWAKE" : "SCREEN MAY SLEEP";
   badge.title = title;
 }
-function releaseScreenWakeLock() {
-  if (wakeLockSentinel) {
-    const held = wakeLockSentinel;
-    wakeLockSentinel = null;
-    held.release().catch(() => {});
-  }
-  $("#wakeBadge").hidden = true;
-}
+// The screen is kept on the whole time the app is open, not only while
+// navigating. Browsers drop the lock when the page is hidden, so ask again
+// when it comes back, and once more on the first touch in case the request at
+// start-up was refused.
 document.addEventListener("visibilitychange", () => {
-  if ((navActive || navStarting) && document.visibilityState === "visible")
-    requestScreenWakeLock();
+  if (document.visibilityState === "visible") requestScreenWakeLock();
 });
+document.addEventListener(
+  "pointerdown",
+  () => {
+    if (!wakeLockSentinel || wakeLockSentinel.released) requestScreenWakeLock();
+  },
+  { passive: true },
+);
+requestScreenWakeLock();
 // ---- Speed limit sign -------------------------------------------------------
 // Limits come from OpenStreetMap through the Worker (/maxspeed) and are
 // matched to the route once; during navigation the sign just looks up the
@@ -2224,7 +2219,6 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   if (navZoomedStep >= 0 && map.getZoom() !== navBaseZoom)
     map.setZoom(navBaseZoom, { animate: false });
   navZoomedStep = -1;
-  releaseScreenWakeLock();
   if (!keepFullscreen) exitAndroidFullscreen();
   if (map._panAnim?._inProgress || map._animatingZoom || map._flyToFrame) {
     if (typeof map.stop === "function") map.stop();
