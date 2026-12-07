@@ -177,6 +177,8 @@ function setBaseMap(name, { remember = true } = {}) {
     keepBuffer: 4,
   }).addTo(map);
   tiles.bringToBack();
+  // Maastokartta always stays in its daylight colours, also in night mode.
+  document.body.classList.toggle("map-topo", name === "topo");
   const select = $("#baseMap");
   if (select) select.value = name;
   if (remember)
@@ -1003,7 +1005,7 @@ function applyRoute(data, { fit = true } = {}) {
   routeLayer = L.geoJSON(f, {
     style: {
       color: "#152018",
-      weight: 10,
+      weight: 11,
       opacity: 0.18,
       lineCap: "round",
       lineJoin: "round",
@@ -1012,7 +1014,7 @@ function applyRoute(data, { fit = true } = {}) {
   routeCoreLayer = L.geoJSON(f, {
     style: {
       color: "#0784FF",
-      weight: 6,
+      weight: 7,
       opacity: 0.98,
       lineCap: "round",
       lineJoin: "round",
@@ -1320,12 +1322,19 @@ function getCurrentPosition() {
 const LIVE_REROUTE_M = 500,
   LIVE_REROUTE_MIN_MS = 60000;
 let liveWatchId = null,
+  liveLast = null,
+  recentreOnFix = false,
   liveFixes = 0,
   liveRouteFrom = null,
   liveRouteAt = 0;
 function onLivePosition(pos) {
   if (navActive || navStarting || simulationActive) return;
   const { latitude: lat, longitude: lon } = pos.coords;
+  liveLast = [lon, lat];
+  if (recentreOnFix) {
+    recentreOnFix = false;
+    map.setView([lat, lon], 15, { animate: false });
+  }
   updatePositionMarker(lat, lon, pos.coords.heading, pos.coords.speed, {
     rotateMap: false,
   });
@@ -1482,8 +1491,7 @@ function startNavigationMode({ simulate = false } = {}) {
         simulationFinishTimer = setTimeout(() => {
           if (!simulationActive) return;
           simulationActive = false;
-          arrived = true; // the simulated ride reached the finish
-          stopNavigation(false);
+          endRide(false);
           notify(navPrompt("simFinished", promptLang));
         }, 1000);
       }
@@ -1994,7 +2002,7 @@ function onNavPosition(pos) {
       speak(navPrompt("arrivedSpeech", promptLang));
       arrivalTimer = setTimeout(() => {
         arrivalTimer = null;
-        if (navActive && arrived) stopNavigation();
+        if (navActive && arrived) endRide();
       }, 6000);
     }
     return;
@@ -2251,10 +2259,39 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   startLiveLocation();
   if (showToast) notify(navPrompt("navEnded", promptLang));
 }
-$("#stopNavBtn").onclick = () => stopNavigation();
+// A ride is over (finish reached, simulation done or the rider pressed End):
+// no track and no waypoints are left, and the map returns to the rider.
+function endRide(showToast = true) {
+  stopNavigation(showToast);
+  clearRoute(true);
+  startMode = "current";
+  startLocationLocked = false;
+  $("#startMode").value = "current";
+  $("#startAddressRow").hidden = true;
+  $("#startAddress").value = "";
+  const here = liveLast;
+  stops = [
+    {
+      name: "Current location",
+      lat: here ? here[1] : NaN,
+      lon: here ? here[0] : NaN,
+      type: "start",
+      pending: !here,
+    },
+  ];
+  draw(false);
+  $("#navigateBtn").disabled = false;
+  $("#mapstatus").textContent = "· TAP MAP TO ADD A STOP";
+  recentreOnFix = true;
+  if (here) {
+    recentreOnFix = false;
+    map.setView([here[1], here[0]], 15, { animate: false });
+  }
+}
+$("#stopNavBtn").onclick = () => endRide();
 $("#simulateBtn").onclick = () => {
   if (simulationActive) {
-    stopNavigation();
+    endRide();
     return;
   }
   if (!routeData) return notify("Add a waypoint to build a route.");

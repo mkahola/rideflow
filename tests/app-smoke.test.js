@@ -96,6 +96,7 @@ globalThis.cancelAnimationFrame = clearTimeout;
 
 // ---- stubbed GPS -----------------------------------------------------------
 let watchCb = null;
+const stubGps = { latitude: 60.0, longitude: 24.0 };
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
   writable: true,
@@ -107,8 +108,8 @@ Object.defineProperty(globalThis, "navigator", {
           () =>
             ok({
               coords: {
-                latitude: 60.0,
-                longitude: 24.0,
+                latitude: stubGps.latitude,
+                longitude: stubGps.longitude,
                 heading: 90,
                 speed: 0,
                 accuracy: 5,
@@ -427,12 +428,14 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   assert.equal(els["#navInstruction"].textContent, "You have arrived");
   assert.ok(spoken.includes("You have arrived at your destination."));
 
-  // 6. Ending navigation re-enables editing.
+  // 6. Ending navigation clears the waypoints and re-enables editing.
   els["#stopNavBtn"].onclick();
   assert.ok(!body.classes.has("navigation-active"));
+  assert.equal(els["#stopCount"].textContent, "1 STOPS", "waypoints cleared");
+  assert.equal(els["#distance"].textContent, "—", "track cleared");
   click({ latlng: { lat: 60.002, lng: 24.04 } });
   await sleep(500);
-  assert.equal(els["#stopCount"].textContent, "3 STOPS", "taps work again");
+  assert.equal(els["#stopCount"].textContent, "2 STOPS", "taps work again");
   assert.equal(fetchCalls.length, 4);
 
   // 7. Orientation change invalidates map with pan: true so leaflet-rotate resets rotated tiles.
@@ -474,6 +477,12 @@ test("simulation mode & Finnish prompts", async () => {
     !body.classes.has("navigation-active"),
     "stopNavBtn ends simulation",
   );
+  assert.equal(els["#stopCount"].textContent, "1 STOPS", "waypoints cleared");
+  // Rebuild the route the rest of this test rides: from the rider to two taps.
+  Object.assign(stubGps, { latitude: 60.01, longitude: 24.03 });
+  mapHandlers.click({ latlng: { lat: 60.0, lng: 24.05 } });
+  mapHandlers.click({ latlng: { lat: 60.002, lng: 24.04 } });
+  await sleep(700);
 
   // Switch prompt language to Finnish and verify ORS request + Finnish prompts & speech.
   const prevFetchCount = fetchCalls.length;

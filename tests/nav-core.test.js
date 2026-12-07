@@ -525,3 +525,12 @@ test("inFinland: Finnish places yes, neighbouring countries no", () => {
   ])
     assert.equal(inFinland(lat, lon), false, name);
 });
+
+test("maastokartta keeps its daylight colours in night mode", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  assert.match(css, /\.dark:not\(\.map-topo\) \.leaflet-tile/);
+  assert.doesNotMatch(css, /\.dark \.leaflet-tile/);
+  assert.match(app, /classList\.toggle\("map-topo", name === "topo"\)/);
+});

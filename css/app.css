@@ -787,7 +787,7 @@ body.navigation-active .mapbottom {
 .dark .stoplist:before {
   border-color: #495449;
 }
-.dark .leaflet-tile {
+.dark:not(.map-topo) .leaflet-tile {
   filter: brightness(0.7) invert(1) hue-rotate(180deg) saturate(0.6)
     contrast(0.9);
 }
