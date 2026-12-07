@@ -267,12 +267,16 @@ function draw(fitMap = true) {
   markers = [];
   stops.forEach((s, i) => {
     if (s.pending || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return;
+    // The live location is the blue arrow, not a waypoint; a start address is
+    // the first waypoint and gets pin 1.
+    if (i === 0 && startMode === "current") return;
+    const number = startMode === "current" ? i : i + 1;
     let m = L.marker([s.lat, s.lon], {
-      icon: pin(i + 1),
+      icon: pin(number),
       draggable: i !== 0 && !editingLocked(),
     }).addTo(map);
     m.bindPopup(
-      `<b>${i === 0 ? "START" : i === stops.length - 1 ? "DESTINATION" : "WAYPOINT"} ${i + 1}</b><br>${esc(s.name)}<br><button class="popupbtn" data-remove="${i}">Remove stop</button>`,
+      `<b>${i === 0 ? "START" : i === stops.length - 1 ? "DESTINATION" : "WAYPOINT"} ${number}</b><br>${esc(s.name)}<br><button class="popupbtn" data-remove="${i}">Remove stop</button>`,
     );
     m.on("dragend", (e) => {
       if (editingLocked()) return draw(false);
@@ -293,7 +297,9 @@ function draw(fitMap = true) {
           ? i === 0 && startMode === "address"
             ? "Choose a starting address"
             : "Waiting for first GPS fix"
-          : `${s.lat.toFixed(3)}, ${s.lon.toFixed(3)}`,
+          : i === 0 && startMode === "current"
+            ? "Live GPS position"
+            : `${s.lat.toFixed(3)}, ${s.lon.toFixed(3)}`,
         role =
           i === 0
             ? "START"
@@ -404,8 +410,8 @@ try {
     if (stops.length > 1) scheduleRouteBuild({ fit: false });
   });
 });
-function fixStartLocation(pos) {
-  if (startLocationLocked || startMode !== "current") return false;
+function fixStartLocation(pos, follow = false) {
+  if (startMode !== "current" || (startLocationLocked && !follow)) return false;
   const lat = pos.coords.latitude,
     lon = pos.coords.longitude;
   startLocationLocked = true;
@@ -997,7 +1003,7 @@ function applyRoute(data, { fit = true } = {}) {
   routeLayer = L.geoJSON(f, {
     style: {
       color: "#152018",
-      weight: 9,
+      weight: 10,
       opacity: 0.18,
       lineCap: "round",
       lineJoin: "round",
@@ -1006,7 +1012,7 @@ function applyRoute(data, { fit = true } = {}) {
   routeCoreLayer = L.geoJSON(f, {
     style: {
       color: "#0784FF",
-      weight: 5,
+      weight: 6,
       opacity: 0.98,
       lineCap: "round",
       lineJoin: "round",
@@ -1063,10 +1069,12 @@ async function buildRoute({
   $("#navigateBtn").disabled = true;
   try {
     let p = null;
-    if (!startLocationLocked) p = await getCurrentPosition();
+    // With the live location running the start is already up to date.
+    if (startMode === "current" && !startLocationLocked)
+      p = await getCurrentPosition();
     if (serial !== routeBuildSerial) return;
     if (p) {
-      fixStartLocation(p);
+      fixStartLocation(p, true);
       updatePositionMarker(
         p.coords.latitude,
         p.coords.longitude,
@@ -1304,46 +1312,70 @@ function getCurrentPosition() {
     );
   });
 }
+// The app always follows the rider's position, also before and after a ride:
+// the blue arrow moves with the GPS, and with "Start from current location"
+// the route start follows it too (the route is rebuilt once the rider has
+// moved a good way from where it was calculated). Navigation has its own
+// watch, so this one pauses while a ride is on.
+const LIVE_REROUTE_M = 500,
+  LIVE_REROUTE_MIN_MS = 60000;
+let liveWatchId = null,
+  liveFixes = 0,
+  liveRouteFrom = null,
+  liveRouteAt = 0;
+function onLivePosition(pos) {
+  if (navActive || navStarting || simulationActive) return;
+  const { latitude: lat, longitude: lon } = pos.coords;
+  updatePositionMarker(lat, lon, pos.coords.heading, pos.coords.speed, {
+    rotateMap: false,
+  });
+  if (liveFixes++ === 0 && stops.length < 2)
+    map.setView([lat, lon], 15, { animate: false });
+  if (startMode !== "current") return;
+  const first = !startLocationLocked;
+  fixStartLocation(pos, true);
+  if (first && stops.length > 1) {
+    liveRouteFrom = [lon, lat];
+    liveRouteAt = Date.now();
+    return scheduleRouteBuild({ fit: false });
+  }
+  if (
+    stops.length > 1 &&
+    liveRouteFrom &&
+    Date.now() - liveRouteAt > LIVE_REROUTE_MIN_MS &&
+    haversine(liveRouteFrom, [lon, lat]) > LIVE_REROUTE_M
+  ) {
+    liveRouteFrom = [lon, lat];
+    liveRouteAt = Date.now();
+    scheduleRouteBuild({ fit: false });
+  }
+}
+function startLiveLocation() {
+  if (liveWatchId !== null || !navigator.geolocation) return;
+  liveWatchId = navigator.geolocation.watchPosition(onLivePosition, () => {}, {
+    enableHighAccuracy: true,
+    maximumAge: 1000,
+    timeout: 20000,
+  });
+}
+function stopLiveLocation() {
+  if (liveWatchId === null) return;
+  navigator.geolocation.clearWatch(liveWatchId);
+  liveWatchId = null;
+}
 $("#locBtn").onclick = async () => {
   try {
-    let p = await getCurrentPosition();
-    const wasLocked = startLocationLocked;
-    fixStartLocation(p);
-    updatePositionMarker(
-      p.coords.latitude,
-      p.coords.longitude,
-      p.coords.heading,
-      p.coords.speed,
-    );
-    if (!wasLocked && stops.length > 1) scheduleRouteBuild();
-    else
-      map.setView([p.coords.latitude, p.coords.longitude], 15, {
-        animate: false,
-      });
-    notify(
-      wasLocked
-        ? "Located you · start waypoint remains fixed"
-        : "Start waypoint fixed at first GPS location",
-    );
+    const p = await getCurrentPosition();
+    onLivePosition(p);
+    map.setView([p.coords.latitude, p.coords.longitude], 15, {
+      animate: false,
+    });
+    notify("Located you");
   } catch (e) {
     notify(e.message);
   }
 };
-getCurrentPosition()
-  .then((p) => {
-    if (navActive || startMode !== "current") return;
-    fixStartLocation(p);
-    updatePositionMarker(
-      p.coords.latitude,
-      p.coords.longitude,
-      p.coords.heading,
-      p.coords.speed,
-    );
-    map.setView([p.coords.latitude, p.coords.longitude], 15, {
-      animate: false,
-    });
-  })
-  .catch(() => {});
+startLiveLocation();
 function speak(text) {
   if (navMuted || !("speechSynthesis" in window)) return;
   speechSynthesis.cancel();
@@ -1375,6 +1407,7 @@ function startNavigationMode({ simulate = false } = {}) {
     return notify("Location is not available in this browser.");
   navStarting = false;
   navActive = true;
+  stopLiveLocation();
   document.body.classList.add("navigation-active");
   if (!speedLimits) loadSpeedLimits();
   requestScreenWakeLock();
@@ -1449,6 +1482,7 @@ function startNavigationMode({ simulate = false } = {}) {
         simulationFinishTimer = setTimeout(() => {
           if (!simulationActive) return;
           simulationActive = false;
+          arrived = true; // the simulated ride reached the finish
           stopNavigation(false);
           notify(navPrompt("simFinished", promptLang));
         }, 1000);
@@ -2157,6 +2191,7 @@ async function rerouteFrom(lat, lon) {
   }
 }
 function stopNavigation(showToast = true, keepFullscreen = false) {
+  const finishedRide = arrived;
   navActive = false;
   navStarting = false;
   arrived = false;
@@ -2211,6 +2246,9 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
     ? `· ${stops.length} STOPS · ${$("#distance").textContent}`
     : "· TAP MAP TO ADD A STOP";
   $("#navigateBtn").innerHTML = '<span style="font-size:15px">➤</span>Navigate';
+  // A finished ride leaves no track behind; the location keeps updating.
+  if (finishedRide) clearRoute(true);
+  startLiveLocation();
   if (showToast) notify(navPrompt("navEnded", promptLang));
 }
 $("#stopNavBtn").onclick = () => stopNavigation();
