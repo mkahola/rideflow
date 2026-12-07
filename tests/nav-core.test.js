@@ -10,6 +10,7 @@ import {
   distanceBand,
   formatTime,
   getTurnArrow,
+  inFinland,
   haversine,
   navPrompt,
   normalizePromptLang,
@@ -498,4 +499,29 @@ test("overpassSpeedQuery / waysFromOverpass", () => {
   );
   assert.deepEqual(ways[0].g[0], [60.2, 24.9]);
   assert.deepEqual(waysFromOverpass(null), []);
+});
+
+test("inFinland: Finnish places yes, neighbouring countries no", () => {
+  for (const [name, lat, lon] of [
+    ["Helsinki", 60.17, 24.94],
+    ["Kehä III Espoo", 60.2, 24.7],
+    ["Tampere", 61.5, 23.76],
+    ["Oulu", 65.01, 25.47],
+    ["Rovaniemi", 66.5, 25.72],
+    ["Utsjoki", 69.9, 27.0],
+    ["Mariehamn", 60.1, 19.94],
+    ["Joensuu", 62.6, 29.76],
+  ])
+    assert.equal(inFinland(lat, lon), true, name);
+  for (const [name, lat, lon] of [
+    ["Stockholm", 59.33, 18.07],
+    ["Haparanda-Luleå", 65.58, 22.15],
+    ["Tallinn", 59.44, 24.75],
+    ["Narva", 59.38, 28.2],
+    ["Vyborg", 60.71, 28.75],
+    ["St Petersburg", 59.93, 30.33],
+    ["Tromsø", 69.65, 18.96],
+    ["Murmansk", 68.97, 33.07],
+  ])
+    assert.equal(inFinland(lat, lon), false, name);
 });

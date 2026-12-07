@@ -522,3 +522,15 @@ test("simulation mode & Finnish prompts", async () => {
   assert.ok(spoken.includes("Olet saapunut määränpäähäsi."));
   els["#stopNavBtn"].onclick();
 });
+
+test("index.html only redirects to rideflow.html (no second copy of the app)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.ok(
+    html.split("\n").length < 30,
+    "index.html is a small redirect page",
+  );
+  assert.match(html, /url=\.\/rideflow\.html/);
+  assert.match(html, /location\.replace/);
+  assert.doesNotMatch(html, /app\.js|leaflet/);
+});

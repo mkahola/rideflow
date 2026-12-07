@@ -20,6 +20,7 @@ import {
   snapToRoute,
   speechLocale,
   speedLimitAt,
+  inFinland,
   speedQueryChunks,
   stepIcon,
   turnInstruction,
@@ -1561,12 +1562,13 @@ document.addEventListener("visibilitychange", () => {
 // matched to the route once; during navigation the sign just looks up the
 // rider's distance along the route, so it needs no network and is saved with
 // the offline route.
-function showSpeedLimit(limit) {
+function showSpeedLimit(limit, finland = false) {
   const sign = $("#limitSign"),
     label = $("#speedLimit");
   if (!sign || !label) return;
   label.textContent = limit ? String(limit) : "–";
   sign.classList.toggle("unknown", !limit);
+  sign.classList.toggle("fi", finland); // yellow (RAL 1023) in Finland
   sign.classList.toggle("long", String(limit).length > 2);
 }
 // Roads with speed limits near a polyline. First through the Worker; when that
@@ -1944,7 +1946,10 @@ function onNavPosition(pos) {
     { rotateMap: false },
   );
   const along = lastRouteAlongMeters;
-  showSpeedLimit(offRouteActive ? null : speedLimitAt(speedLimits, along));
+  showSpeedLimit(
+    offRouteActive ? null : speedLimitAt(speedLimits, along),
+    inFinland(markerCoordinate[1], markerCoordinate[0]),
+  );
   const routeLength = routeCumulative[routeCumulative.length - 1] || 0;
   if (arrived || (!offRouteActive && routeLength - along <= ARRIVAL_M)) {
     if (!arrived) {

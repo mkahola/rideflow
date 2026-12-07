@@ -676,6 +676,13 @@ body {
 .limit-sign.long {
   font-size: 16px;
 }
+/* Finnish speed limit signs: traffic yellow, RAL 1023 */
+.limit-sign.fi {
+  background: #f7b500;
+}
+.limit-sign.fi.unknown {
+  color: #7a6320;
+}
 .limit-sign.unknown {
   border-color: #c9ced2;
   color: #a4abb0;

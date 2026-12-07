@@ -612,3 +612,47 @@ export function waysFromOverpass(data) {
       g: e.geometry.map((n) => [+n.lat.toFixed(5), +n.lon.toFixed(5)]),
     }));
 }
+
+// Rough outline of Finland (and its coastal waters) as [lon, lat] corners.
+// Good enough to tell which country's sign style to use; not a border survey.
+const FINLAND = [
+  [19.0, 59.8],
+  [19.0, 62.0],
+  [21.5, 64.5],
+  [24.15, 65.7],
+  [23.7, 66.8],
+  [23.4, 67.5],
+  [22.4, 68.4],
+  [20.55, 69.06],
+  [21.1, 69.3],
+  [23.0, 68.7],
+  [25.0, 68.9],
+  [27.0, 70.1],
+  [28.9, 70.1],
+  [28.9, 69.0],
+  [30.1, 67.7],
+  [29.3, 66.5],
+  [30.0, 65.0],
+  [30.2, 63.5],
+  [31.7, 62.9],
+  [30.6, 61.7],
+  [29.0, 61.0],
+  [28.5, 60.5],
+  [28.5, 59.8],
+];
+
+// True when the point lies inside Finland: Finnish speed limit signs have a
+// traffic yellow (RAL 1023) background instead of white.
+export function inFinland(lat, lon) {
+  let inside = false;
+  for (let i = 0, j = FINLAND.length - 1; i < FINLAND.length; j = i++) {
+    const [xi, yi] = FINLAND[i],
+      [xj, yj] = FINLAND[j];
+    if (
+      yi > lat !== yj > lat &&
+      lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi
+    )
+      inside = !inside;
+  }
+  return inside;
+}
