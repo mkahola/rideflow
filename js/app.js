@@ -107,6 +107,7 @@ const SIM_SPEED_KMH = 30; // route simulator speed
 // Zoom change while approaching a turn: 0 = keep the zoom steady,
 // -1 = zoom out one level, +1 = zoom in one level.
 const TURN_ZOOM_DELTA = 1; // zoom in this many levels near a turn (capped at 19)
+const IDLE_ZOOM = 17; // zoom when not navigating
 const RIDER_SCREEN_Y = 0.7; // rider triangle sits 1/4 above the bottom edge
 // While navigating, anything that would rebuild the route (and therefore end
 // navigation) is blocked, so a stray tap on a bumpy road can't cancel guidance.
@@ -1324,19 +1325,37 @@ let liveWatchId = null,
   liveFixes = 0,
   liveRouteFrom = null,
   liveRouteAt = 0;
+// The "tap anywhere" tip goes away for good once the rider has moved faster
+// than 5 km/h for 3 seconds, or when it is clicked.
+const TIP_HIDE_KMH = 5,
+  TIP_HIDE_MS = 3000;
+let tipMovingSince = 0;
+function hideTip() {
+  const tip = $(".mapbottom");
+  if (tip) tip.hidden = true;
+}
+function watchTipSpeed(speedMs) {
+  if (!Number.isFinite(speedMs) || speedMs * 3.6 <= TIP_HIDE_KMH) {
+    tipMovingSince = 0;
+    return;
+  }
+  tipMovingSince ||= Date.now();
+  if (Date.now() - tipMovingSince >= TIP_HIDE_MS) hideTip();
+}
+$(".hint").onclick = hideTip;
 function onLivePosition(pos) {
   if (navActive || navStarting || simulationActive) return;
   const { latitude: lat, longitude: lon } = pos.coords;
   liveLast = [lon, lat];
   if (recentreOnFix) {
     recentreOnFix = false;
-    map.setView([lat, lon], 15, { animate: false });
+    centreOnRider(lat, lon);
   }
   updatePositionMarker(lat, lon, pos.coords.heading, pos.coords.speed, {
     rotateMap: false,
   });
-  if (liveFixes++ === 0 && stops.length < 2)
-    map.setView([lat, lon], 15, { animate: false });
+  if (liveFixes++ === 0 && stops.length < 2) centreOnRider(lat, lon);
+  watchTipSpeed(pos.coords.speed);
   if (startMode !== "current") return;
   const first = !startLocationLocked;
   fixStartLocation(pos, true);
@@ -1373,9 +1392,7 @@ $("#locBtn").onclick = async () => {
   try {
     const p = await getCurrentPosition();
     onLivePosition(p);
-    map.setView([p.coords.latitude, p.coords.longitude], 15, {
-      animate: false,
-    });
+    centreOnRider(p.coords.latitude, p.coords.longitude);
     notify("Located you");
   } catch (e) {
     notify(e.message);
@@ -1750,6 +1767,12 @@ function navCameraTarget(lat, lon, heading, zoom) {
     heading ?? 0,
     (targetY - size.y / 2) * metersPerPixel,
   );
+}
+// Centre the map on the rider so the arrow sits at the same place on the
+// screen as while navigating (RIDER_SCREEN_Y from the top), at the idle zoom.
+function centreOnRider(lat, lon, zoom = IDLE_ZOOM) {
+  const up = -(map.getBearing?.() ?? 0); // world direction of "up" on screen
+  map.setView(navCameraTarget(lat, lon, up, zoom), zoom, { animate: false });
 }
 function applyHeading(heading) {
   const marker = window.riderMarker;
@@ -2279,7 +2302,7 @@ function endRide(showToast = true) {
   recentreOnFix = true;
   if (here) {
     recentreOnFix = false;
-    map.setView([here[1], here[0]], 15, { animate: false });
+    centreOnRider(here[1], here[0]);
   }
 }
 $("#stopNavBtn").onclick = () => endRide();

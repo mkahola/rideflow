@@ -543,3 +543,46 @@ test("index.html only redirects to rideflow.html (no second copy of the app)", a
   assert.match(html, /location\.replace/);
   assert.doesNotMatch(html, /app\.js|leaflet/);
 });
+
+test("tip: hides after 3 s above 5 km/h, or when clicked; idle zoom 17 with the rider low on screen", async () => {
+  await import("../js/app.js");
+  await sleep(20);
+  const tip = getEl(".mapbottom");
+  assert.ok(!tip.hidden, "tip shown at start");
+  const live = watchCb; // the always-on location watch
+  assert.ok(live, "live location watch is running");
+  const at = (speed) =>
+    live({
+      coords: {
+        latitude: 60.2,
+        longitude: 24.9,
+        heading: 0,
+        speed,
+        accuracy: 5,
+      },
+    });
+  const realNow = Date.now;
+  let t = realNow();
+  Date.now = () => t;
+  try {
+    at(0.5); // 1.8 km/h: too slow
+    t += 4000;
+    at(0.5);
+    assert.ok(!tip.hidden, "slow riding keeps the tip");
+    at(3); // 10.8 km/h
+    t += 2000;
+    at(3);
+    assert.ok(!tip.hidden, "2 s is not enough");
+    t += 1100;
+    at(3);
+    assert.equal(tip.hidden, true, "hidden after 3 s above 5 km/h");
+  } finally {
+    Date.now = realNow;
+  }
+  tip.hidden = false;
+  getEl(".hint").onclick();
+  assert.equal(tip.hidden, true, "hidden when clicked");
+  mapCalls.setView.length = 0;
+  await getEl("#locBtn").onclick();
+  assert.equal(mapCalls.setView.at(-1)?.z, 17, "idle zoom is 17");
+});

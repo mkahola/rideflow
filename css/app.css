@@ -697,7 +697,12 @@ body {
 body.navigation-active .mapbottom {
   display: none;
 }
+.mapbottom[hidden] {
+  display: none;
+}
 .hint {
+  pointer-events: auto;
+  cursor: pointer;
   background: var(--panel);
   padding: 9px 12px;
   border-radius: 9px;
