@@ -1670,7 +1670,7 @@ const OVERPASS_DIRECT = [
   "https://overpass.kumi.systems/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
   "https://overpass.openstreetmap.fr/api/interpreter",
-  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+//  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
 async function fetchSpeedWays(points) {
   let viaWorker = "";
