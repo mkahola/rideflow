@@ -11,6 +11,7 @@ import {
   formatTime,
   getTurnArrow,
   inFinland,
+  limitNearPoint,
   haversine,
   navPrompt,
   normalizePromptLang,
@@ -533,4 +534,49 @@ test("maastokartta keeps its daylight colours in night mode", async () => {
   assert.match(css, /\.dark:not\(\.map-topo\) \.leaflet-tile/);
   assert.doesNotMatch(css, /\.dark \.leaflet-tile/);
   assert.match(app, /classList\.toggle\("map-topo", name === "topo"\)/);
+});
+
+test("limitNearPoint: limit of the road under the rider, heading separates crossing roads", () => {
+  const ways = [
+    {
+      s: "80",
+      g: [
+        [60.0, 24.0],
+        [60.0, 24.01],
+      ],
+    }, // runs east-west
+    {
+      s: "40",
+      g: [
+        [59.9995, 24.005],
+        [60.0005, 24.005],
+      ],
+    }, // crosses it, north-south
+  ];
+  // 10 m south of the 80 road, nowhere near the crossing road
+  assert.equal(limitNearPoint(ways, 59.99991, 24.002), 80);
+  // at the crossing without a heading the nearer road wins
+  assert.ok([40, 80].includes(limitNearPoint(ways, 60.00001, 24.005)));
+  // at the crossing, heading east: the 80 road; heading north: the 40 road
+  assert.equal(limitNearPoint(ways, 60.00001, 24.00501, 90), 80);
+  assert.equal(limitNearPoint(ways, 60.00001, 24.00501, 0), 40);
+  // too far from any road, or nothing known
+  assert.equal(limitNearPoint(ways, 60.002, 24.002), 0);
+  assert.equal(limitNearPoint([], 60, 24), 0);
+  assert.equal(
+    limitNearPoint(
+      [
+        {
+          s: "walk",
+          g: [
+            [60, 24],
+            [60, 24.01],
+          ],
+        },
+      ],
+      60,
+      24.001,
+    ),
+    0,
+  );
 });

@@ -21,6 +21,7 @@ import {
   speechLocale,
   speedLimitAt,
   inFinland,
+  limitNearPoint,
   speedQueryChunks,
   stepIcon,
   turnInstruction,
@@ -107,7 +108,7 @@ const SIM_SPEED_KMH = 30; // route simulator speed
 // Zoom change while approaching a turn: 0 = keep the zoom steady,
 // -1 = zoom out one level, +1 = zoom in one level.
 const TURN_ZOOM_DELTA = 1; // zoom in this many levels near a turn (capped at 19)
-const IDLE_ZOOM = 17; // zoom when not navigating
+const IDLE_ZOOM = 16; // zoom when not navigating
 const RIDER_SCREEN_Y = 0.7; // rider triangle sits 1/4 above the bottom edge
 // While navigating, anything that would rebuild the route (and therefore end
 // navigation) is blocked, so a stray tap on a bumpy road can't cancel guidance.
@@ -1343,6 +1344,41 @@ function watchTipSpeed(speedMs) {
   if (Date.now() - tipMovingSince >= TIP_HIDE_MS) hideTip();
 }
 $(".hint").onclick = hideTip;
+// Speed limit while idling (no ride on): the roads around the rider are
+// fetched (through the same Worker/Overpass path as for a route) and the sign
+// shows the limit of the road the rider is on. A new request is only made when
+// the road is not in what is already known, which is after moving about 30 m
+// off it, or after 400 m; failed requests wait 30 s.
+const IDLE_LIMIT_NEAR_M = 30,
+  IDLE_LIMIT_REFRESH_M = 400,
+  IDLE_LIMIT_RETRY_MS = 30000;
+let idleWays = [],
+  idleFetchAt = null, // [lon, lat] of the last request
+  idleFetchBusy = false,
+  idleFetchFailedAt = 0;
+async function fetchIdleWays(lat, lon) {
+  idleFetchBusy = true;
+  idleFetchAt = [lon, lat];
+  try {
+    idleWays = await fetchSpeedWays([[lat, lon]]);
+    idleFetchFailedAt = 0;
+  } catch {
+    idleFetchFailedAt = Date.now();
+  } finally {
+    idleFetchBusy = false;
+  }
+  if (liveLast && !navActive) updateIdleSpeedLimit(liveLast[1], liveLast[0]);
+}
+function updateIdleSpeedLimit(lat, lon, heading = null, speedMs = null) {
+  const moving = Number.isFinite(speedMs) && speedMs > 1.5, // heading is only reliable when moving
+    limit = limitNearPoint(idleWays, lat, lon, moving ? heading : null);
+  showSpeedLimit(limit, inFinland(lat, lon));
+  if (idleFetchBusy || Date.now() - idleFetchFailedAt < IDLE_LIMIT_RETRY_MS)
+    return;
+  const moved = idleFetchAt ? haversine(idleFetchAt, [lon, lat]) : Infinity;
+  if ((!limit && moved > IDLE_LIMIT_NEAR_M) || moved > IDLE_LIMIT_REFRESH_M)
+    fetchIdleWays(lat, lon);
+}
 function onLivePosition(pos) {
   if (navActive || navStarting || simulationActive) return;
   const { latitude: lat, longitude: lon } = pos.coords;
@@ -1354,6 +1390,7 @@ function onLivePosition(pos) {
   updatePositionMarker(lat, lon, pos.coords.heading, pos.coords.speed, {
     rotateMap: false,
   });
+  updateIdleSpeedLimit(lat, lon, pos.coords.heading, pos.coords.speed);
   if (liveFixes++ === 0 && stops.length < 2) centreOnRider(lat, lon);
   watchTipSpeed(pos.coords.speed);
   if (startMode !== "current") return;

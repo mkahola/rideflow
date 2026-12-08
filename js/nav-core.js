@@ -598,6 +598,46 @@ export function overpassSpeedQuery(points, maxWays = 3000) {
   return `[out:json][timeout:25];way(around:25,${line.join(",")})["highway"][~"^(zone:)?maxspeed$"~"."];out tags geom ${maxWays};`;
 }
 
+// Speed limit (km/h, 0 = unknown) of the road at a point, from ways as
+// returned by waysFromOverpass. Used while not navigating, when there is no
+// route to follow: the nearest way within maxDistM metres wins, and when the
+// heading is known (moving) a road that runs across it is ignored.
+export function limitNearPoint(
+  ways,
+  lat,
+  lon,
+  heading = null,
+  { maxDistM = 20, maxAngle = 35 } = {},
+) {
+  const mx = 111320 * Math.cos(rad(lat)),
+    my = 111320;
+  let best = 0,
+    bestD = maxDistM;
+  for (const way of ways || []) {
+    const limit = parseMaxspeed(way.s);
+    if (!limit || !Array.isArray(way.g)) continue;
+    for (let i = 0; i + 1 < way.g.length; i++) {
+      const ax = (way.g[i][1] - lon) * mx,
+        ay = (way.g[i][0] - lat) * my,
+        vx = (way.g[i + 1][1] - way.g[i][1]) * mx,
+        vy = (way.g[i + 1][0] - way.g[i][0]) * my,
+        len2 = vx * vx + vy * vy;
+      if (len2 < 1e-6) continue;
+      const t = Math.max(0, Math.min(1, -(ax * vx + ay * vy) / len2)),
+        d = Math.hypot(ax + vx * t, ay + vy * t);
+      if (d >= bestD) continue;
+      if (Number.isFinite(heading)) {
+        const segBearing = (deg(Math.atan2(vx, vy)) + 360) % 360,
+          diff = Math.abs(((segBearing - heading + 540) % 360) - 180);
+        if (Math.min(diff, 180 - diff) > maxAngle) continue;
+      }
+      best = limit;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
 // Overpass JSON -> [{ s: maxspeed tag, g: [[lat, lon], ...] }]
 export function waysFromOverpass(data) {
   return (data?.elements || [])
