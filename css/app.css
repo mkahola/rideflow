@@ -364,9 +364,9 @@ body {
   cursor: wait;
 }
 .navigatebtn {
-  height: 47px;
+  height: 64px;
   border: 0;
-  background: #17201b;
+  background: #9bd256;
   color: #f4f7f1;
   border-radius: 11px;
   width: 100%;
