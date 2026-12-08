@@ -591,3 +591,13 @@ test("tip: hides after 3 s above 5 km/h, or when clicked; idle zoom 17 with the 
   )[1];
   assert.equal(mapCalls.setView.at(-1)?.z, idleZoom, "idle zoom");
 });
+
+test("a waypoint selected for move/remove pauses the live location until it is let go", async () => {
+  await import("../js/app.js");
+  await sleep(20);
+  assert.ok(watchCb, "live location running");
+  mapHandlers.popupopen({ popup: { getElement: () => null } });
+  assert.equal(watchCb, null, "live watch stopped while a stop is selected");
+  mapHandlers.popupclose();
+  assert.ok(watchCb, "live watch resumed");
+});

@@ -1165,15 +1165,18 @@ body.navigation-active .maplabel {
 .mapwrap {
   overflow: hidden;
 }
-body.navigation-active {
+body.navigation-active,
+body.heading-up {
   --mapd: 142vmax;
 }
 @supports (width: hypot(1px, 1px)) {
-  body.navigation-active {
+  body.navigation-active,
+  body.heading-up {
     --mapd: hypot(100vw, 100vh);
   }
 }
-body.navigation-active #map {
+body.navigation-active #map,
+body.heading-up #map {
   position: absolute;
   left: 50%;
   top: 50%;
@@ -1181,7 +1184,8 @@ body.navigation-active #map {
   height: var(--mapd);
   margin: calc(var(--mapd) / -2) 0 0 calc(var(--mapd) / -2);
 }
-body.navigation-active .leaflet-control-container {
+body.navigation-active .leaflet-control-container,
+body.heading-up .leaflet-control-container {
   position: absolute;
   left: 50%;
   top: 50%;

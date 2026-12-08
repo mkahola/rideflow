@@ -292,7 +292,9 @@ function draw(fitMap = true) {
     m.bindPopup(
       `<b>${i === 0 ? "START" : i === stops.length - 1 ? "DESTINATION" : "WAYPOINT"} ${number}</b><br>${esc(s.name)}<br><button class="popupbtn" data-remove="${i}">Remove stop</button>`,
     );
+    m.on("dragstart", () => setStopEditing(true));
     m.on("dragend", (e) => {
+      setStopEditing(false);
       if (editingLocked()) return draw(false);
       let p = e.target.getLatLng();
       stops[i].lat = p.lat;
@@ -354,11 +356,25 @@ function clearRoute(preserveNavigation = false) {
   $("#stepBadge").textContent = "Add a waypoint to build a route";
   $("#simulateBtn").disabled = true;
 }
+// While a waypoint is selected for moving or removing (popup open, or being
+// dragged) the live location stands still, so the map does not shift under the
+// rider's finger; it carries on when the waypoint is let go.
+let stopEditing = false;
+function setStopEditing(on) {
+  if (stopEditing === on) return;
+  stopEditing = on;
+  if (on) {
+    stopIdleFollow();
+    stopLiveLocation();
+  } else if (!navActive && !navStarting && !simulationActive)
+    startLiveLocation();
+}
 function removeStop(i) {
   if (editingLocked()) return notify("End navigation to edit stops.");
   if (i === 0)
     return notify("The route always starts from your current location.");
   stops.splice(i, 1);
+  setStopEditing(false);
   draw(false);
   scheduleRouteBuild({ fit: false });
 }
@@ -368,7 +384,9 @@ $("#stoplist").addEventListener("click", (e) => {
   if (b) removeStop(Number(b.dataset.remove));
 });
 // Leaflet stops click propagation inside popups, so bind when one opens.
+map.on("popupclose", () => setStopEditing(false));
 map.on("popupopen", (e) => {
+  setStopEditing(true); // a waypoint is selected: it could be moved or removed
   const b = e.popup.getElement()?.querySelector("[data-remove]");
   if (b)
     b.addEventListener("click", () => removeStop(Number(b.dataset.remove)));
@@ -1396,16 +1414,21 @@ function updateIdleSpeedLimit(lat, lon, heading = null, speedMs = null) {
     fetchIdleWays(lat, lon);
 }
 function onLivePosition(pos) {
-  if (navActive || navStarting || simulationActive) return;
+  if (navActive || navStarting || simulationActive || stopEditing) return;
   const { latitude: lat, longitude: lon } = pos.coords;
   liveLast = [lon, lat];
   if (recentreOnFix) {
     recentreOnFix = false;
     centreOnRider(lat, lon);
   }
+  const previousFix = window.lastFix;
   updatePositionMarker(lat, lon, pos.coords.heading, pos.coords.speed, {
     rotateMap: false,
   });
+  followHeading(
+    Number(pos.coords.speed) >= 1.5 ||
+      (previousFix && haversine(previousFix, [lon, lat]) >= 8),
+  );
   updateIdleSpeedLimit(lat, lon, pos.coords.heading, pos.coords.speed);
   if (liveFixes++ === 0 && stops.length < 2) centreOnRider(lat, lon);
   watchTipSpeed(pos.coords.speed);
@@ -1428,6 +1451,66 @@ function onLivePosition(pos) {
     scheduleRouteBuild({ fit: false });
   }
 }
+// Idle heading-up: while the rider moves the map turns so that the direction of
+// travel points up, the same way as when navigating (same smoothing, and the
+// rider sits at RIDER_SCREEN_Y). Standing still leaves the map as it is;
+// dragging the map pauses the turning for IDLE_PAUSE_MS.
+const IDLE_PAUSE_MS = 10000,
+  IDLE_FOLLOW_LINGER_MS = 4000;
+let idleFollowFrame = 0,
+  idleMovingAt = 0,
+  idlePausedUntil = 0;
+function followHeading(moving) {
+  if (navActive || stopEditing || Date.now() < idlePausedUntil) return;
+  if (moving) idleMovingAt = Date.now();
+  if (!moving || window.navArrowDirection == null) return;
+  if (!document.body.classList.contains("heading-up")) {
+    document.body.classList.add("heading-up"); // map element grows, see css
+    window.lastMapHeading = -(map.getBearing?.() ?? 0);
+  }
+  const current = window.lastMapHeading ?? window.navArrowDirection,
+    delta = ((window.navArrowDirection - current + 540) % 360) - 180;
+  if (
+    Math.abs(delta) >= HEADING_DEADBAND_DEG ||
+    window.navTargetHeading == null
+  )
+    window.navTargetHeading = window.navArrowDirection;
+  if (!idleFollowFrame) {
+    headingLastTick = performance.now();
+    idleFollowFrame = requestAnimationFrame(idleFollowStep);
+  }
+}
+function idleFollowStep(now) {
+  idleFollowFrame = 0;
+  if (
+    navActive ||
+    stopEditing ||
+    Date.now() < idlePausedUntil ||
+    Date.now() - idleMovingAt > IDLE_FOLLOW_LINGER_MS
+  )
+    return;
+  idleFollowFrame = requestAnimationFrame(idleFollowStep);
+  if (now - headingLastApply < HEADING_FRAME_MS) return;
+  const dt = Math.min(0.1, (now - headingLastTick) / 1000),
+    current = window.lastMapHeading ?? window.navTargetHeading,
+    delta = ((window.navTargetHeading - current + 540) % 360) - 180;
+  headingLastTick = now;
+  headingLastApply = now;
+  const eased = delta * (1 - Math.exp(-dt / HEADING_TAU_S)),
+    limit = HEADING_MAX_DEG_PER_S * dt,
+    step =
+      Math.abs(delta) < 0.2 ? delta : Math.max(-limit, Math.min(limit, eased));
+  applyHeading((current + step + 360) % 360);
+}
+function stopIdleFollow() {
+  if (idleFollowFrame) cancelAnimationFrame(idleFollowFrame);
+  idleFollowFrame = 0;
+}
+map.on("dragstart", () => {
+  if (navActive || navCameraUpdating) return;
+  idlePausedUntil = Date.now() + IDLE_PAUSE_MS;
+  stopIdleFollow();
+});
 function startLiveLocation() {
   if (liveWatchId !== null || !navigator.geolocation) return;
   liveWatchId = navigator.geolocation.watchPosition(onLivePosition, () => {}, {
@@ -1444,6 +1527,7 @@ function stopLiveLocation() {
 $("#locBtn").onclick = async () => {
   try {
     const p = await getCurrentPosition();
+    idlePausedUntil = 0;
     onLivePosition(p);
     centreOnRider(p.coords.latitude, p.coords.longitude);
     notify("Located you");
@@ -1484,6 +1568,7 @@ function startNavigationMode({ simulate = false } = {}) {
   navStarting = false;
   navActive = true;
   stopLiveLocation();
+  stopIdleFollow();
   document.body.classList.add("navigation-active");
   if (!speedLimits) loadSpeedLimits();
   if (!cameras) loadCameras();
@@ -1802,7 +1887,7 @@ const OVERPASS_DIRECT = [
   "https://overpass.kumi.systems/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
   "https://overpass.openstreetmap.fr/api/interpreter",
-//  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  //  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
 async function fetchSpeedWays(points) {
   let viaWorker = "";
@@ -2411,7 +2496,8 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   simulationDistance = 0;
   simulationLastTime = 0;
   $("#simulateBtn").textContent = `▶ Simulate route · ${SIM_SPEED_KMH} km/h`;
-  document.body.classList.remove("navigation-active");
+  document.body.classList.remove("navigation-active", "heading-up");
+  idlePausedUntil = 0;
   if (navZoomedStep >= 0 && map.getZoom() !== navBaseZoom)
     map.setZoom(navBaseZoom, { animate: false });
   navZoomedStep = -1;
