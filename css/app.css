@@ -681,7 +681,9 @@ body {
   background: #f7b500;
 }
 .limit-sign.fi.unknown {
-  color: #7a6320;
+  border: 5px solid #e32636;
+  color: #111;
+  background: #f7b500;
 }
 .limit-sign.unknown {
   border-color: #c9ced2;
