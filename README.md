@@ -125,3 +125,14 @@ URL. The unit tests run it against a fake network (`tests/try-speedlimits.test.j
   corners; the camera maths in `js/app.js` use the visible screen size
   (`visibleMapSize()`). Default navigation zoom is `navMinZoom()` (per base map) and the zoom
   change near turns is `TURN_ZOOM_DELTA` (3 = three levels closer, capped at zoom 19; 0 = none).
+
+## Speed cameras
+
+Fixed speed cameras (OpenStreetMap `highway=speed_camera` / `enforcement=maxspeed`)
+along the route are shown on the map with a camera icon. While navigating, the
+app warns 200, 100, 50 and 0 m before each camera, by voice and with a box under
+the turn instruction bar that goes away once the camera has been passed. The
+Worker needs the new `/cameras` endpoint (`worker/ors-proxy.js`).
+
+Try it on Kehä III: `npm run try:speedlimits` also lists the cameras on the road
+and replays a ride past them (`-- --speed 100`, `-- --no-cameras`).

@@ -171,12 +171,20 @@ export function limitsGeoJSON(coords, limits) {
 }
 
 // A standalone page (Leaflet from unpkg, OSM tiles) that shows the result.
-export function limitsHtml(geojson, rawTitle) {
+export function limitsHtml(geojson, rawTitle, cameras = []) {
   const title = String(rawTitle).replace(
     /[&<>"]/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
   );
   const data = JSON.stringify(geojson).replace(/</g, "\\u003c");
+  const cams = JSON.stringify(
+    cameras.map((c) => ({
+      lat: c.lat,
+      lon: c.lon,
+      limit: c.limit || 0,
+      km: +(c.along / 1000).toFixed(2),
+    })),
+  ).replace(/</g, "\\u003c");
   const legend = [30, 40, 50, 60, 70, 80, 100, 120, 0]
     .map(
       (k) =>
@@ -194,6 +202,7 @@ const data=${data};
 const map=L.map("map");
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
 const layer=L.geoJSON(data,{style:f=>({color:f.properties.stroke,weight:6,opacity:.9}),onEachFeature:(f,l)=>l.bindTooltip((f.properties.speedLimit||"unknown")+" km/h · km "+f.properties.fromKm+"–"+f.properties.toKm)}).addTo(map);
+for(const c of ${cams})L.marker([c.lat,c.lon],{icon:L.divIcon({className:"",html:'<div style="width:26px;height:26px;border-radius:50%;background:#fff;border:3px solid #e32636;text-align:center;line-height:20px;font-size:14px">📷</div>',iconSize:[26,26],iconAnchor:[13,13]})}).bindTooltip("Speed camera km "+c.km+(c.limit?" · limit "+c.limit:"")).addTo(map);
 map.fitBounds(layer.getBounds());
 </script>`;
 }

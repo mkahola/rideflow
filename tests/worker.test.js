@@ -273,7 +273,7 @@ test("maxspeed: validates input and origin, reports Overpass failures", async ()
   stubFetch(() => overpassJson([]));
   for (const bad of [
     {},
-    { points: [[60, 24]] },
+    { points: [] },
     {
       points: [
         [100, 24],
@@ -429,4 +429,61 @@ test("maxspeed: when all servers send garbage the message shows what they sent",
   );
   assert.equal(res.status, 502);
   assert.match(await res.text(), /sent invalid data: Please slow down/);
+});
+
+const camReq = (body) =>
+  new Request("https://w.example/cameras", {
+    method: "POST",
+    headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+test("cameras: asks Overpass for speed cameras near the points; one point is enough", async () => {
+  let seen;
+  stubFetch((u, init) => {
+    seen = decodeURIComponent(String(init.body));
+    return overpassJson([
+      {
+        type: "node",
+        id: 5,
+        lat: 60.2000001,
+        lon: 24.9,
+        tags: { highway: "speed_camera", maxspeed: "80" },
+      },
+      { type: "node", id: 5, lat: 60.2, lon: 24.9, tags: {} },
+      {
+        type: "node",
+        id: 6,
+        lat: 60.21,
+        lon: 24.91,
+        tags: { enforcement: "maxspeed" },
+      },
+      { type: "way", id: 9, tags: {} },
+    ]);
+  });
+  const res = await worker.fetch(camReq({ points: [[60.2, 24.9]] }), env());
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    cameras: [
+      { id: 5, lat: 60.2, lon: 24.9, maxspeed: "80" },
+      { id: 6, lat: 60.21, lon: 24.91, maxspeed: "" },
+    ],
+  });
+  assert.match(
+    seen,
+    /node\["highway"="speed_camera"\]\(around:40,60\.20000,24\.90000\)/,
+  );
+  assert.match(seen, /node\["enforcement"="maxspeed"\]/);
+});
+
+test("cameras: bad input is 400, Overpass trouble is 502 with the reason", async () => {
+  stubFetch(() => overpassJson([]));
+  assert.equal((await worker.fetch(camReq({ points: [] }), env())).status, 400);
+  stubFetch(() => new Response("busy", { status: 429 }));
+  const res = await worker.fetch(camReq({ points: [[60, 24]] }), env());
+  assert.equal(res.status, 502);
+  assert.match(
+    (await res.json()).error.message,
+    /Overpass failed\. .* answered 429/,
+  );
 });

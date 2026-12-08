@@ -136,8 +136,54 @@ function fakeNetwork({ workerFails = false } = {}) {
       ],
     }, // far away: ignored
   ];
+  // speed cameras: two on the road (one tagged 100), one on the other
+  // carriageway 44 m away, one far off
+  const cameraNodes = [
+    {
+      type: "node",
+      id: 11,
+      lat: LAT + 0.0001,
+      lon: 24.7,
+      tags: { highway: "speed_camera" },
+    },
+    {
+      type: "node",
+      id: 12,
+      lat: LAT + 0.00015,
+      lon: 24.95,
+      tags: { highway: "speed_camera", maxspeed: "100" },
+    },
+    {
+      type: "node",
+      id: 13,
+      lat: LAT + 0.0005,
+      lon: 24.8,
+      tags: { highway: "speed_camera" },
+    },
+    {
+      type: "node",
+      id: 14,
+      lat: LAT + 0.02,
+      lon: 24.9,
+      tags: { highway: "speed_camera" },
+    },
+  ];
   const fetch = async (url, init) => {
     url = String(url);
+    if (url.includes("/cameras")) {
+      calls.cameras = (calls.cameras ?? 0) + 1;
+      return new Response(
+        JSON.stringify({
+          cameras: cameraNodes.map((n) => ({
+            id: n.id,
+            lat: n.lat,
+            lon: n.lon,
+            maxspeed: n.tags.maxspeed ?? "",
+          })),
+        }),
+        { status: 200 },
+      );
+    }
     if (url.includes("/maxspeed")) {
       calls.worker++;
       if (workerFails)
@@ -149,6 +195,10 @@ function fakeNetwork({ workerFails = false } = {}) {
     }
     calls.overpass++;
     const q = decodeURIComponent(String(init.body));
+    if (q.includes("speed_camera"))
+      return new Response(JSON.stringify({ elements: cameraNodes }), {
+        status: 200,
+      });
     if (q.includes('"ref"~'))
       return new Response(JSON.stringify({ elements: ways50 }), {
         status: 200,
@@ -294,4 +344,52 @@ test("script: a 406 or other client error is reported, not retried forever", asy
     /Overpass failed\. overpass-api\.de answered 406 \| overpass\.kumi\.systems answered 406/,
   );
   assert.equal(calls, 5, "one round only");
+});
+
+test("script: speed cameras on Kehä III, warnings at 200, 100, 50 and 0 m", async () => {
+  const net = fakeNetwork();
+  const { result, text, files } = await runScript(
+    ["--out", "o", "--speed", "100"],
+    net,
+  );
+  assert.ok(net.calls.cameras > 0, "asked the Worker for cameras");
+  // two cameras on the road; the other carriageway's and the far one are left out
+  assert.deepEqual(
+    result.cameras.map((c) => c.id),
+    [11, 12],
+  );
+  assert.match(text, /Speed cameras on the route: 2 \(4 found near it\)/);
+  assert.equal(result.warnings.length, 8);
+  assert.deepEqual(
+    result.warnings.map((w) => w.step),
+    [200, 100, 50, 0, 200, 100, 50, 0],
+  );
+  // each warning comes at the right distance before its camera
+  for (const w of result.warnings) {
+    const before = w.cameraAlong - w.along;
+    const want = w.step === 0 ? 15 : w.step;
+    assert.ok(before <= want && before > want - 3, `${w.step}: ${before} m`);
+  }
+  assert.match(text, /"Speed camera in 200 meters"/);
+  assert.match(text, /"Speed camera now, limit 100"/);
+  assert.match(text, /camera limit 100  road limit 100/);
+  assert.match(files["o/limits.html"], /Speed camera km/);
+  assert.match(files["o/limits.html"], /"limit":100/);
+});
+
+test("script: --no-cameras skips them; a failing camera lookup does not fail the run", async () => {
+  const net = fakeNetwork();
+  const { result } = await runScript(["--out", "o", "--no-cameras"], net);
+  assert.equal(net.calls.cameras, undefined);
+  assert.deepEqual(result.cameras, []);
+  const bad = fakeNetwork(),
+    inner = bad.fetch;
+  bad.fetch = async (url, init) =>
+    String(url).includes("/cameras") ||
+    decodeURIComponent(String(init?.body)).includes("speed_camera")
+      ? new Response("busy", { status: 503 })
+      : inner(url, init);
+  const r2 = await runScript(["--out", "o"], bad);
+  assert.equal(r2.result.ok, true);
+  assert.ok(r2.result.cameraFailures > 0);
 });

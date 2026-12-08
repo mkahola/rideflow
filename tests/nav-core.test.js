@@ -12,6 +12,10 @@ import {
   getTurnArrow,
   inFinland,
   limitNearPoint,
+  overpassCameraQuery,
+  camerasFromOverpass,
+  placeCamerasOnRoute,
+  cameraAlerts,
   haversine,
   navPrompt,
   normalizePromptLang,
@@ -578,5 +582,145 @@ test("limitNearPoint: limit of the road under the rider, heading separates cross
       24.001,
     ),
     0,
+  );
+});
+
+// ---- speed cameras ----
+const camRoute = () => {
+  // 3 km straight east along 60.2 N
+  const coords = Array.from({ length: 31 }, (_, i) => [
+    24.9 + i * 0.0054,
+    60.2,
+  ]);
+  return { coords, cumulative: buildCumulative(coords) };
+};
+
+test("camerasFromOverpass: nodes with position and optional limit, no duplicates", () => {
+  const out = camerasFromOverpass({
+    elements: [
+      {
+        type: "node",
+        id: 1,
+        lat: 60.2,
+        lon: 24.95,
+        tags: { highway: "speed_camera", maxspeed: "80" },
+      },
+      { type: "node", id: 1, lat: 60.2, lon: 24.95, tags: {} },
+      {
+        type: "node",
+        id: 2,
+        lat: 60.2,
+        lon: 25.0,
+        tags: { highway: "speed_camera" },
+      },
+      { type: "way", id: 3, tags: {} },
+    ],
+  });
+  assert.deepEqual(out, [
+    { id: 1, lat: 60.2, lon: 24.95, limit: 80 },
+    { id: 2, lat: 60.2, lon: 25, limit: 0 },
+  ]);
+  assert.match(
+    overpassCameraQuery([
+      [60.2, 24.9],
+      [60.2, 25],
+    ]),
+    /speed_camera.*enforcement/,
+  );
+});
+
+test("placeCamerasOnRoute: along the route, other carriageway and far ones left out", () => {
+  const { coords, cumulative } = camRoute();
+  const placed = placeCamerasOnRoute(coords, cumulative, [
+    { id: 1, lat: 60.20005, lon: 24.95, limit: 80 }, // ~5 m off the road
+    { id: 2, lat: 60.2002, lon: 24.9, limit: 0 }, // 22 m: still ours
+    { id: 3, lat: 60.2004, lon: 24.97, limit: 0 }, // 44 m: other carriageway
+    { id: 4, lat: 60.2, lon: 24.95002, limit: 80 }, // same spot as 1
+  ]);
+  assert.deepEqual(
+    placed.map((c) => c.id),
+    [2, 1],
+  );
+  assert.ok(
+    Math.abs(placed[1].along - cumulative.at(-1) * ((24.95 - 24.9) / 0.162)) <
+      5,
+  );
+});
+
+test("cameraAlerts: 200, 100, 50 and 0 m once each, box until passed", () => {
+  const cams = [{ id: 7, along: 1000, limit: 80 }];
+  const fired = new Map(),
+    log = [];
+  let boxAt = [];
+  for (let along = 700; along <= 1100; along += 5) {
+    const { events, active } = cameraAlerts(cams, along, fired);
+    for (const e of events) log.push([e.step, Math.round(e.remaining)]);
+    if (active) boxAt.push(along);
+  }
+  assert.deepEqual(
+    log.map((l) => l[0]),
+    [200, 100, 50, 0],
+  );
+  assert.deepEqual(
+    log.map((l) => l[1]),
+    [200, 100, 50, 15],
+  );
+  assert.equal(boxAt[0], 800, "box appears 200 m before");
+  assert.equal(boxAt.at(-1), 1020, "box stays until 20 m after");
+});
+
+test("cameraAlerts: a jump over steps announces only the smallest passed one", () => {
+  const cams = [{ id: 1, along: 1000 }];
+  const fired = new Map();
+  assert.equal(cameraAlerts(cams, 600, fired).events.length, 0);
+  const r = cameraAlerts(cams, 920, fired); // 80 m ahead: 200 and 100 passed
+  assert.deepEqual(
+    r.events.map((e) => e.step),
+    [100],
+  );
+  assert.equal(cameraAlerts(cams, 930, fired).events.length, 0, "no repeat");
+  assert.deepEqual(
+    cameraAlerts(cams, 990, fired).events.map((e) => e.step),
+    [0],
+  );
+});
+
+test("cameraAlerts: two cameras after each other, passed ones are quiet", () => {
+  const cams = [
+    { id: 1, along: 500 },
+    { id: 2, along: 900 },
+  ];
+  const fired = new Map(),
+    steps = [];
+  for (let a = 0; a <= 1000; a += 10)
+    for (const e of cameraAlerts(cams, a, fired).events)
+      steps.push(`${e.camera.id}:${e.step}`);
+  assert.deepEqual(steps, [
+    "1:200",
+    "1:100",
+    "1:50",
+    "1:0",
+    "2:200",
+    "2:100",
+    "2:50",
+    "2:0",
+  ]);
+  assert.equal(cameraAlerts(cams, 1000, fired).active, null);
+});
+
+test("camera prompts in English and Finnish", async () => {
+  const { navPrompt } = await import("../js/nav-core.js");
+  assert.equal(
+    navPrompt("cameraSpeech", "en", 200, 80),
+    "Speed camera in 200 meters, limit 80",
+  );
+  assert.equal(navPrompt("cameraSpeech", "en", 0, 0), "Speed camera now");
+  assert.equal(
+    navPrompt("cameraSpeech", "fi", 100, 0),
+    "Nopeusvalvontakamera 100 metrin päässä",
+  );
+  assert.equal(
+    navPrompt("cameraBox", "en", 143, 80),
+    "Speed camera · 140 m · limit 80",
   );
 });

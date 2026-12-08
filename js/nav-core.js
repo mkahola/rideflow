@@ -285,6 +285,28 @@ export function navPrompt(key, lang = "en", a, b, c) {
     }
     case "voiceOn":
       return fi ? "Puheopastus käytössä" : "Voice prompts on";
+    case "cameraSpeech": {
+      // a = metres to the camera (0 = right now), b = limit in km/h or 0
+      const lim = b ? (fi ? `, rajoitus ${b}` : `, limit ${b}`) : "";
+      return a > 0
+        ? fi
+          ? `Nopeusvalvontakamera ${a} metrin päässä${lim}`
+          : `Speed camera in ${a} meters${lim}`
+        : fi
+          ? `Nopeusvalvontakamera nyt${lim}`
+          : `Speed camera now${lim}`;
+    }
+    case "cameraBox": {
+      const lim = b ? (fi ? ` · rajoitus ${b}` : ` · limit ${b}`) : "";
+      const m = Math.max(0, Math.round(a / 10) * 10);
+      return m > 0
+        ? fi
+          ? `Nopeusvalvontakamera · ${m} m${lim}`
+          : `Speed camera · ${m} m${lim}`
+        : fi
+          ? `Nopeusvalvontakamera nyt${lim}`
+          : `Speed camera now${lim}`;
+    }
     case "simFinished":
       return fi ? "Reittisimulaatio valmis" : "Route simulation finished";
     case "navEnded":
@@ -695,4 +717,109 @@ export function inFinland(lat, lon) {
       inside = !inside;
   }
   return inside;
+}
+
+// ---- Speed cameras ---------------------------------------------------------
+
+// Warn at these distances (metres) before a camera; 0 means "now".
+export const CAMERA_STEPS = [200, 100, 50, 0];
+export const CAMERA_NOW_M = 15; // "now" once this close (GPS is not exact)
+export const CAMERA_PASSED_M = -20; // the box goes away this far past it
+
+// Overpass: fixed speed cameras (OpenStreetMap highway=speed_camera, or
+// enforcement=maxspeed) within 40 m of a polyline of [lat, lon] points.
+export function overpassCameraQuery(points) {
+  const line = points.map(([la, lo]) => `${la.toFixed(5)},${lo.toFixed(5)}`);
+  const near = `(around:40,${line.join(",")})`;
+  return `[out:json][timeout:25];(node["highway"="speed_camera"]${near};node["enforcement"="maxspeed"]${near};);out;`;
+}
+
+// Overpass JSON -> [{ id, lat, lon, limit }] (limit 0 = not tagged)
+export function camerasFromOverpass(data) {
+  const seen = new Set();
+  return (data?.elements || [])
+    .filter(
+      (e) =>
+        e.type === "node" &&
+        Number.isFinite(e.lat) &&
+        Number.isFinite(e.lon) &&
+        !seen.has(e.id) &&
+        seen.add(e.id),
+    )
+    .map((e) => ({
+      id: e.id,
+      lat: +e.lat.toFixed(5),
+      lon: +e.lon.toFixed(5),
+      limit: parseMaxspeed(e.tags?.maxspeed) || 0,
+    }));
+}
+
+// Put cameras on a route ([lon, lat] coords + cumulative metres): the ones
+// within maxDistM of it, each with its distance along the route. Cameras on
+// the other carriageway of a divided road are further away than that. Two
+// entries for one camera (both tags) collapse into one.
+export function placeCamerasOnRoute(
+  coords,
+  cumulative,
+  cameras,
+  maxDistM = 25,
+) {
+  const placed = [];
+  for (const cam of cameras) {
+    const mx = 111320 * Math.cos(rad(cam.lat)),
+      my = 111320;
+    let best = null;
+    for (let i = 0; i + 1 < coords.length; i++) {
+      const ax = (coords[i][0] - cam.lon) * mx,
+        ay = (coords[i][1] - cam.lat) * my,
+        vx = (coords[i + 1][0] - coords[i][0]) * mx,
+        vy = (coords[i + 1][1] - coords[i][1]) * my,
+        len2 = vx * vx + vy * vy;
+      if (len2 < 1e-6) continue;
+      const t = Math.max(0, Math.min(1, -(ax * vx + ay * vy) / len2)),
+        d = Math.hypot(ax + vx * t, ay + vy * t);
+      if (d <= maxDistM && (!best || d < best.dist))
+        best = {
+          dist: d,
+          along: cumulative[i] + t * (cumulative[i + 1] - cumulative[i]),
+        };
+    }
+    if (best) placed.push({ ...cam, along: best.along, dist: best.dist });
+  }
+  placed.sort((a, b) => a.along - b.along);
+  return placed.filter((c, i) => i === 0 || c.along - placed[i - 1].along > 10);
+}
+
+// What to do at `along` metres into the route. `fired` remembers which steps
+// were already announced (Map: camera id -> Set of steps; it is updated).
+// Returns { events: [{ camera, step, remaining }], active }:
+//  - events: announcements due now. When a step is skipped (a fix jumps from
+//    250 m to 80 m) only the smallest passed step is announced.
+//  - active: { camera, remaining } for the suggestion box, the nearest camera
+//    from 200 m ahead until 20 m behind, else null.
+export function cameraAlerts(
+  cameras,
+  along,
+  fired = new Map(),
+  steps = CAMERA_STEPS,
+) {
+  const events = [];
+  let active = null;
+  for (const camera of cameras) {
+    const remaining = camera.along - along;
+    if (remaining < CAMERA_PASSED_M || remaining > steps[0]) continue;
+    if (!active) active = { camera, remaining };
+    const done = fired.get(camera.id) ?? new Set();
+    const due = steps.filter(
+      (s) => remaining <= (s === 0 ? CAMERA_NOW_M : s) && !done.has(s),
+    );
+    if (due.length) {
+      steps
+        .filter((s) => remaining <= (s === 0 ? CAMERA_NOW_M : s))
+        .forEach((s) => done.add(s));
+      fired.set(camera.id, done);
+      events.push({ camera, step: Math.min(...due), remaining });
+    }
+  }
+  return { events, active };
 }

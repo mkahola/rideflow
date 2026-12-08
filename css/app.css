@@ -1252,3 +1252,48 @@ body.navigation-active .leaflet-control-container {
     margin: 0;
   }
 }
+
+/* Speed camera: icon on the map and the warning box while approaching one */
+.camera-pin {
+  background: none;
+  border: 0;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.45));
+}
+.camerabox {
+  position: absolute;
+  z-index: 460;
+  top: 192px; /* under the turn instruction bar */
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 24px);
+  padding: 10px 18px 10px 12px;
+  border: 3px solid #e32636;
+  border-radius: 18px;
+  background: #fff;
+  color: #111;
+  font:
+    700 20px/1.15 Arial,
+    Helvetica,
+    sans-serif;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.camerabox svg {
+  flex: none;
+}
+.camerabox span {
+  white-space: nowrap;
+}
+.camerabox[hidden] {
+  display: none;
+}
+@media (orientation: landscape) {
+  .camerabox {
+    top: 12px;
+    left: 70px;
+    transform: none;
+  }
+}

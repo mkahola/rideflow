@@ -22,6 +22,11 @@ import {
   speedLimitAt,
   inFinland,
   limitNearPoint,
+  overpassCameraQuery,
+  parseMaxspeed,
+  camerasFromOverpass,
+  placeCamerasOnRoute,
+  cameraAlerts,
   speedQueryChunks,
   stepIcon,
   turnInstruction,
@@ -100,6 +105,11 @@ let stops = [
 // the speed limit sign section further down).
 let speedLimits = null,
   speedLimitLoad = 0;
+// Speed cameras along the route: [{ id, lat, lon, limit, along }]
+let cameras = null,
+  cameraLoad = 0,
+  cameraLayer = null,
+  cameraFired = new Map();
 const REROUTE_AFTER_FIXES = 5;
 const REROUTE_COOLDOWN_MS = 20000;
 const ARRIVAL_M = 30;
@@ -334,6 +344,7 @@ function clearRoute(preserveNavigation = false) {
   routeData = null;
   speedLimits = null;
   speedLimitLoad++;
+  setCameras(null);
   navSteps = [];
   $("#distance").textContent = "—";
   $("#duration").textContent = "—";
@@ -1101,8 +1112,10 @@ async function buildRoute({
     }
     if (serial !== routeBuildSerial) return;
     applyRoute(data, { fit: !startNavigation && fit });
-    if (data === savedRoute?.routeData)
+    if (data === savedRoute?.routeData) {
       speedLimits = savedRoute.speedLimits ?? null;
+      setCameras(savedRoute.cameras ?? null);
+    } else loadCameras();
     if (data !== savedRoute?.routeData) notify("Route ready · ride safe");
     if (startNavigation) startNavigationMode();
   } catch (e) {
@@ -1205,8 +1218,10 @@ async function saveOfflineMap() {
   setOfflineProgress(0, plan.count);
   $("#offlineInfo").textContent = "Looking up speed limits…";
   const limits = speedLimits ?? (await loadSpeedLimits());
+  const cams = cameras ?? (await loadCameras());
   const meta = {
     speedLimits: limits,
+    cameras: cams,
     name: `${stops[0].name} → ${stops.at(-1).name}`,
     stops: stops.map(({ name, lat, lon, type }) => ({ name, lat, lon, type })),
     routeData,
@@ -1254,6 +1269,7 @@ async function loadSavedRoute() {
   draw(false);
   applyRoute(savedRoute.routeData, { fit: true });
   speedLimits = savedRoute.speedLimits ?? null;
+  setCameras(savedRoute.cameras ?? null);
   $("#navigateBtn").disabled = false;
   $("#simulateBtn").disabled = false;
   offlineButtons();
@@ -1470,6 +1486,8 @@ function startNavigationMode({ simulate = false } = {}) {
   stopLiveLocation();
   document.body.classList.add("navigation-active");
   if (!speedLimits) loadSpeedLimits();
+  if (!cameras) loadCameras();
+  cameraFired = new Map();
   requestScreenWakeLock();
   navBaseZoom = Math.min(Math.max(map.getZoom(), navMinZoom()), 19);
   navProgrammaticZoom = null;
@@ -1662,6 +1680,120 @@ function showSpeedLimit(limit, finland = false) {
   sign.classList.toggle("fi", finland); // yellow (RAL 1023) in Finland
   sign.classList.toggle("long", String(limit).length > 2);
 }
+// ---- Speed cameras ----------------------------------------------------------
+const CAMERA_SVG =
+  '<svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">' +
+  '<circle cx="16" cy="16" r="14" fill="#fff" stroke="#e32636" stroke-width="3"/>' +
+  '<path d="M8 12.5h3l1.4-2.2h7.2l1.4 2.2h3a1 1 0 0 1 1 1V22a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1z" fill="#111"/>' +
+  '<circle cx="16" cy="17.5" r="3.6" fill="#fff"/><circle cx="16" cy="17.5" r="1.9" fill="#111"/></svg>';
+function setCameras(list) {
+  cameras = list;
+  cameraLoad++;
+  if (cameraLayer) {
+    map.removeLayer(cameraLayer);
+    cameraLayer = null;
+  }
+  hideCameraBox();
+  if (!list?.length) return;
+  cameraLayer = L.layerGroup(
+    list.map((c) =>
+      L.marker([c.lat, c.lon], {
+        icon: L.divIcon({
+          className: "camera-pin",
+          html: CAMERA_SVG,
+          iconSize: [30, 30],
+          iconAnchor: [15, 15],
+        }),
+        zIndexOffset: 300,
+        keyboard: false,
+      }).bindTooltip(
+        c.limit ? `Speed camera · limit ${c.limit}` : "Speed camera",
+      ),
+    ),
+  ).addTo(map);
+}
+function hideCameraBox() {
+  const box = $("#cameraBox");
+  if (box) box.hidden = true;
+}
+// Called with every navigation fix: speaks at 200, 100, 50 and 0 m before a
+// camera and keeps the suggestion box up until the camera has been passed.
+function updateCameraWarnings(along) {
+  if (!cameras?.length || along == null) return hideCameraBox();
+  const { events, active } = cameraAlerts(cameras, along, cameraFired);
+  for (const e of events)
+    speak(navPrompt("cameraSpeech", promptLang, e.step, e.camera.limit));
+  const box = $("#cameraBox"),
+    text = $("#cameraText");
+  if (!box || !text) return;
+  box.hidden = !active;
+  if (active)
+    text.textContent = navPrompt(
+      "cameraBox",
+      promptLang,
+      active.remaining,
+      active.camera.limit,
+    );
+}
+// Fixed speed cameras within 40 m of the route (OpenStreetMap), through the
+// Worker first and the public Overpass servers when that fails.
+async function fetchCameras(points) {
+  try {
+    const res = await fetch(`${ORS_PROXY}/cameras`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ points }),
+    });
+    if (res.ok)
+      return ((await res.json()).cameras || []).map((c) => ({
+        id: c.id,
+        lat: c.lat,
+        lon: c.lon,
+        limit: parseMaxspeed(c.maxspeed) || 0,
+      }));
+  } catch {}
+  for (const endpoint of OVERPASS_DIRECT) {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: `data=${encodeURIComponent(overpassCameraQuery(points))}`,
+      });
+      if (!res.ok) continue;
+      const data = JSON.parse(await res.text());
+      if (data.remark && !(data.elements || []).length) continue;
+      return camerasFromOverpass(data);
+    } catch {}
+  }
+  throw Error("Speed cameras unavailable");
+}
+async function loadCameras() {
+  if (!routeData) return null;
+  const serial = ++cameraLoad,
+    coords = routeData.features[0].geometry.coordinates,
+    cumulative = buildCumulative(coords),
+    chunks = speedQueryChunks(coords, cumulative),
+    found = new Map();
+  let failed = 0;
+  for (const chunk of chunks) {
+    try {
+      for (const c of await fetchCameras(chunk)) found.set(c.id, c);
+    } catch {
+      failed++;
+    }
+    if (serial !== cameraLoad) return null; // route changed meanwhile
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  if (failed === chunks.length && chunks.length) return null; // try again later
+  const placed = placeCamerasOnRoute(coords, cumulative, [...found.values()]);
+  setCameras(placed);
+  console.info("[rideflow] speed cameras", {
+    found: found.size,
+    onRoute: placed.length,
+  });
+  return placed;
+}
+
 // Roads with speed limits near a polyline. First through the Worker; when that
 // fails (Overpass often refuses requests from shared cloud addresses) the
 // phone asks the public Overpass servers itself.
@@ -2047,6 +2179,7 @@ function onNavPosition(pos) {
     offRouteActive ? null : speedLimitAt(speedLimits, along),
     inFinland(markerCoordinate[1], markerCoordinate[0]),
   );
+  updateCameraWarnings(offRouteActive ? null : along);
   const routeLength = routeCumulative[routeCumulative.length - 1] || 0;
   if (arrived || (!offRouteActive && routeLength - along <= ARRIVAL_M)) {
     if (!arrived) {
@@ -2239,6 +2372,8 @@ async function rerouteFrom(lat, lon) {
     applyRoute(data, { fit: false });
     speedLimits = null; // limits belong to the old route: look them up again
     loadSpeedLimits();
+    cameraFired = new Map();
+    loadCameras();
     draw(false);
     prepareNavProgress();
     speak(navPrompt("newRouteSpeech", promptLang));
@@ -2256,6 +2391,7 @@ async function rerouteFrom(lat, lon) {
 function stopNavigation(showToast = true, keepFullscreen = false) {
   const finishedRide = arrived;
   navActive = false;
+  hideCameraBox();
   navStarting = false;
   arrived = false;
   rerouting = false;

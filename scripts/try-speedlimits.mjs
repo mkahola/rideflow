@@ -5,6 +5,12 @@
 //   node scripts/try-speedlimits.mjs --reverse          # east to west
 //   node scripts/try-speedlimits.mjs --route my.geojson # any GeoJSON LineString / ORS route
 //   node scripts/try-speedlimits.mjs --direct           # skip the Worker, ask Overpass directly
+//   node scripts/try-speedlimits.mjs --speed 100        # ride speed (km/h) for the speed camera warnings
+//   node scripts/try-speedlimits.mjs --no-cameras       # speed limits only
+//
+// It also finds the fixed speed cameras (OpenStreetMap) along the route and
+// replays a ride past them, printing every warning the app would give: 200,
+// 100, 50 and 0 m before each camera, with the voice prompt text.
 //
 // It does what the app does (js/nav-core.js: speedQueryChunks -> /maxspeed ->
 // matchSpeedLimits) and prints where the limit changes and how much of the road
@@ -17,7 +23,14 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   buildCumulative,
+  cameraAlerts,
+  camerasFromOverpass,
   matchSpeedLimits,
+  navPrompt,
+  overpassCameraQuery,
+  parseMaxspeed,
+  placeCamerasOnRoute,
+  speedLimitAt,
   overpassSpeedQuery,
   speedQueryChunks,
   waysFromOverpass,
@@ -46,6 +59,8 @@ function parseArgs(argv) {
     origin: "http://localhost:8080",
     out: "speedlimit-out",
     minCoverage: 0,
+    speed: 80,
+    cameras: true,
   };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
@@ -56,6 +71,8 @@ function parseArgs(argv) {
     else if (k === "--origin") a.origin = argv[++i];
     else if (k === "--out") a.out = argv[++i];
     else if (k === "--min-coverage") a.minCoverage = Number(argv[++i]);
+    else if (k === "--speed") a.speed = Number(argv[++i]);
+    else if (k === "--no-cameras") a.cameras = false;
     else throw new Error(`Unknown option ${k}`);
   }
   return a;
@@ -161,6 +178,57 @@ async function speedWays(points, args, fetchFn, log, ctx) {
   );
 }
 
+// Speed cameras near one part of the route: the Worker first, then Overpass.
+async function cameraNodes(points, args, fetchFn, log, ctx) {
+  if (!args.direct) {
+    try {
+      const res = await fetchFn(`${args.proxy}/cameras`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: args.origin,
+          "User-Agent": HEADERS["User-Agent"],
+        },
+        body: JSON.stringify({ points }),
+      });
+      if (res.ok)
+        return ((await res.json()).cameras || []).map((c) => ({
+          id: c.id,
+          lat: c.lat,
+          lon: c.lon,
+          limit: parseMaxspeed(c.maxspeed) || 0,
+        }));
+      const body = await res.json().catch(() => null);
+      log(
+        `  Worker /cameras: ${body?.error?.message || "HTTP " + res.status} (asking Overpass directly)`,
+      );
+    } catch (err) {
+      log(`  Worker /cameras: ${err.message} (asking Overpass directly)`);
+    }
+  }
+  return camerasFromOverpass(
+    await overpass(overpassCameraQuery(points), fetchFn, ctx),
+  );
+}
+
+// Replays a ride along the route and returns every warning the app would give.
+export function rideWarnings(placed, total, speedKmh, lang = "en") {
+  const out = [],
+    fired = new Map();
+  for (let along = 0; along <= total; along += 2) {
+    const { events } = cameraAlerts(placed, along, fired);
+    for (const e of events)
+      out.push({
+        along,
+        cameraAlong: e.camera.along,
+        step: e.step,
+        seconds: along / (speedKmh / 3.6),
+        speech: navPrompt("cameraSpeech", lang, e.step, e.camera.limit),
+      });
+  }
+  return out;
+}
+
 async function loadRoute(args, fetchFn, log, ctx) {
   if (args.route) {
     const json = JSON.parse(await readFile(args.route, "utf8"));
@@ -247,10 +315,56 @@ export async function run(argv, io = {}) {
   if (failedParts)
     log(`  ${failedParts} of ${chunks.length} parts could not be fetched`);
 
+  // ---- speed cameras ----
+  let placed = [],
+    warnings = [],
+    cameraFailures = 0;
+  if (args.cameras) {
+    log(`\nLooking up speed cameras in ${chunks.length} parts…`);
+    const found = new Map();
+    for (let i = 0; i < chunks.length; i++) {
+      try {
+        for (const c of await cameraNodes(chunks[i], args, fetchFn, log, ctx))
+          found.set(c.id, c);
+      } catch (err) {
+        cameraFailures++;
+        log(`  part ${i + 1}/${chunks.length} failed: ${err.message}`);
+      }
+      if (io.pauseMs !== 0)
+        await new Promise((r) => setTimeout(r, io.pauseMs ?? 300));
+    }
+    placed = placeCamerasOnRoute(coords, cumulative, [...found.values()]);
+    log(
+      `Speed cameras on the route: ${placed.length} (${found.size} found near it)`,
+    );
+    for (const c of placed) {
+      const road = speedLimitAt(limits, c.along);
+      log(
+        `  km ${(c.along / 1000).toFixed(2).padStart(6)}  ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}  camera limit ${c.limit || "–"}  road limit ${road || "–"}  ${c.dist.toFixed(0)} m off the line`,
+      );
+    }
+    warnings = rideWarnings(placed, total, args.speed);
+    if (placed.length) {
+      log(`\nRide at ${args.speed} km/h, warnings the app gives:`);
+      for (const w of warnings)
+        log(
+          `  km ${(w.along / 1000).toFixed(2).padStart(6)}  ${String(w.step).padStart(3)} m  "${w.speech}"`,
+        );
+      const expected = placed.length * 4;
+      if (warnings.length !== expected)
+        log(
+          `  (${warnings.length} of ${expected} warnings: cameras closer than 200 m to the start give fewer)`,
+        );
+    }
+  }
+
   const geojson = limitsGeoJSON(coords, limits);
   await makeDir(args.out, { recursive: true });
   await write(`${args.out}/limits.geojson`, JSON.stringify(geojson));
-  await write(`${args.out}/limits.html`, limitsHtml(geojson, route.name));
+  await write(
+    `${args.out}/limits.html`,
+    limitsHtml(geojson, route.name, placed),
+  );
   log(
     `\nWrote ${args.out}/limits.html (open it in a browser) and limits.geojson`,
   );
@@ -259,7 +373,15 @@ export async function run(argv, io = {}) {
     summary.coverage >= args.minCoverage && failedParts < chunks.length;
   if (!ok)
     log("\nResult: FAIL (coverage below --min-coverage, or every part failed)");
-  return { summary, ok, failedParts, chunks: chunks.length };
+  return {
+    summary,
+    ok,
+    failedParts,
+    chunks: chunks.length,
+    cameras: placed,
+    warnings,
+    cameraFailures,
+  };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

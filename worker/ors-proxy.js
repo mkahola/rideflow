@@ -5,6 +5,7 @@
 //   GET  /geocode/autocomplete
 //   GET  /geocode/search
 //   POST /maxspeed                (speed limits near a route, from OpenStreetMap)
+//   POST /cameras                 (fixed speed cameras near a route, OpenStreetMap)
 //   GET  /tiles/{z}/{x}/{y}.png   (National Land Survey of Finland map tiles)
 //
 // What it adds over a plain pass-through:
@@ -141,21 +142,25 @@ async function nlsTile(match, env, origin) {
   });
 }
 
-// Roads with a maxspeed tag within 25 m of a polyline of points, from the
-// public Overpass API. Returns { ways: [{ s: "50", g: [[lat, lon], ...] }] }.
-async function maxSpeed(request, origin) {
+// Reads { points: [[lat, lon], ...] } from a POST body. Returns { points } or
+// { error: Response }.
+async function readPoints(request, origin) {
   const raw = await request.text();
   if (raw.length > MAX_BODY_BYTES)
-    return json(413, { error: { message: "Request too large." } }, origin);
+    return {
+      error: json(413, { error: { message: "Request too large." } }, origin),
+    };
   let points;
   try {
     points = JSON.parse(raw).points;
   } catch {
-    return json(400, { error: { message: "Invalid JSON." } }, origin);
+    return {
+      error: json(400, { error: { message: "Invalid JSON." } }, origin),
+    };
   }
   const ok =
     Array.isArray(points) &&
-    points.length >= 2 &&
+    points.length >= 1 &&
     points.length <= MAX_SPEED_POINTS &&
     points.every(
       (p) =>
@@ -166,21 +171,26 @@ async function maxSpeed(request, origin) {
         p.every(Number.isFinite),
     );
   if (!ok)
-    return json(
-      400,
-      {
-        error: { message: `Need 2 to ${MAX_SPEED_POINTS} [lat, lon] points.` },
-      },
-      origin,
-    );
-  const line = points.map(([la, lo]) => `${la.toFixed(5)},${lo.toFixed(5)}`);
-  // maxspeed, and zone:maxspeed (e.g. "FI:30"), on anything with a highway tag
-  const query = `[out:json][timeout:25];way(around:25,${line.join(",")})["highway"][~"^(zone:)?maxspeed$"~"."];out tags geom ${MAX_SPEED_WAYS};`;
-  // Try each server until one sends usable JSON. A server can answer 200 with
-  // an HTML/XML error page or a JSON "remark" (e.g. query timed out); both
-  // count as a failure and the next server is tried.
-  let data,
-    failure = "";
+    return {
+      error: json(
+        400,
+        {
+          error: {
+            message: `Need 1 to ${MAX_SPEED_POINTS} [lat, lon] points.`,
+          },
+        },
+        origin,
+      ),
+    };
+  return { points };
+}
+
+// Runs an Overpass query. Tries each server until one sends usable JSON: a
+// server can answer 200 with an HTML/XML error page or a JSON "remark" (e.g.
+// query timed out); both count as a failure and the next server is tried.
+// Returns { data } or { failure }.
+async function askOverpass(query) {
+  let failure = "";
   for (const endpoint of OVERPASS) {
     const host = new URL(endpoint).host;
     try {
@@ -194,11 +204,12 @@ async function maxSpeed(request, origin) {
         body: `data=${encodeURIComponent(query)}`,
       });
       const text = await res.text();
-      const snippet = text
-        .replace(/<[^>]*>/g, " ")
+      // An Overpass XML error carries its reason in <remark>
+      const remark = /<remark>([\s\S]*?)<\/remark>/.exec(text)?.[1];
+      const snippet = (remark ?? text.replace(/<[^>]*>/g, " "))
         .replace(/\s+/g, " ")
         .trim()
-        .slice(0, 120);
+        .slice(0, 160);
       if (!res.ok) {
         failure = `${host} answered ${res.status}: ${snippet}`;
         continue;
@@ -214,12 +225,27 @@ async function maxSpeed(request, origin) {
         failure = `${host}: ${String(parsed.remark).slice(0, 120)}`;
         continue;
       }
-      data = parsed;
-      break;
+      return { data: parsed };
     } catch (err) {
       failure = `${host} unreachable: ${err.message}`;
     }
   }
+  return { failure };
+}
+
+const linePoints = (points) =>
+  points.map(([la, lo]) => `${la.toFixed(5)},${lo.toFixed(5)}`).join(",");
+
+// Roads with a maxspeed tag within 25 m of a polyline of points, from the
+// public Overpass API. Returns { ways: [{ s: "50", g: [[lat, lon], ...] }] }.
+async function maxSpeed(request, origin) {
+  const { points, error } = await readPoints(request, origin);
+  if (error) return error;
+  // Tag filters first, `around` last: Overpass then uses its tag index. (A key
+  // regex like [~"maxspeed"~"."] scans everything and times out.)
+  const near = `(around:25,${linePoints(points)})`;
+  const query = `[out:json][timeout:25];(way["highway"]["maxspeed"]${near};way["highway"]["zone:maxspeed"]${near};);out tags geom ${MAX_SPEED_WAYS};`;
+  const { data, failure } = await askOverpass(query);
   if (!data)
     return json(
       502,
@@ -238,6 +264,40 @@ async function maxSpeed(request, origin) {
       g: e.geometry.map((n) => [+n.lat.toFixed(5), +n.lon.toFixed(5)]),
     }));
   return json(200, { ways }, origin);
+}
+
+// Fixed speed cameras (OpenStreetMap highway=speed_camera or
+// enforcement=maxspeed) within 40 m of a polyline of points.
+// Returns { cameras: [{ id, lat, lon, maxspeed }] } ("maxspeed" as tagged).
+async function speedCameras(request, origin) {
+  const { points, error } = await readPoints(request, origin);
+  if (error) return error;
+  const near = `(around:40,${linePoints(points)})`;
+  const query = `[out:json][timeout:25];(node["highway"="speed_camera"]${near};node["enforcement"="maxspeed"]${near};);out;`;
+  const { data, failure } = await askOverpass(query);
+  if (!data)
+    return json(
+      502,
+      { error: { message: `Overpass failed. ${failure}` } },
+      origin,
+    );
+  const seen = new Set();
+  const cameras = (data.elements || [])
+    .filter(
+      (e) =>
+        e.type === "node" &&
+        Number.isFinite(e.lat) &&
+        Number.isFinite(e.lon) &&
+        !seen.has(e.id) &&
+        seen.add(e.id),
+    )
+    .map((e) => ({
+      id: e.id,
+      lat: +e.lat.toFixed(5),
+      lon: +e.lon.toFixed(5),
+      maxspeed: e.tags?.maxspeed ? String(e.tags.maxspeed).slice(0, 20) : "",
+    }));
+  return json(200, { cameras }, origin);
 }
 
 export default {
@@ -267,6 +327,8 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/maxspeed")
       return maxSpeed(request, origin);
+    if (request.method === "POST" && url.pathname === "/cameras")
+      return speedCameras(request, origin);
 
     if (
       request.method === "POST" &&

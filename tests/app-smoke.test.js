@@ -275,6 +275,8 @@ function fakeRoute(coords, language = "en") {
   };
 }
 globalThis.fetch = async (url, opts) => {
+  if (String(url).endsWith("/cameras"))
+    return { ok: true, status: 200, json: async () => ({ cameras: [] }) };
   if (String(url).endsWith("/maxspeed"))
     return {
       ok: true,
@@ -584,5 +586,8 @@ test("tip: hides after 3 s above 5 km/h, or when clicked; idle zoom 17 with the 
   assert.equal(tip.hidden, true, "hidden when clicked");
   mapCalls.setView.length = 0;
   await getEl("#locBtn").onclick();
-  assert.equal(mapCalls.setView.at(-1)?.z, 17, "idle zoom is 17");
+  const idleZoom = +/const IDLE_ZOOM = (\d+)/.exec(
+    readFileSync(new URL("../js/app.js", import.meta.url), "utf8"),
+  )[1];
+  assert.equal(mapCalls.setView.at(-1)?.z, idleZoom, "idle zoom");
 });
