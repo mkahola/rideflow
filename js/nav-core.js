@@ -823,3 +823,54 @@ export function cameraAlerts(
   }
   return { events, active };
 }
+
+const xmlEsc = (s) =>
+  String(s ?? "").replace(
+    /[<>&"']/g,
+    (c) =>
+      ({
+        "<": "&lt;",
+        ">": "&gt;",
+        "&": "&amp;",
+        '"': "&quot;",
+        "'": "&apos;",
+      })[c],
+  );
+// File name for a GPX download: whatever the rider typed, always ending .gpx
+// and without characters file systems dislike.
+export function gpxFileName(input, fallback = "kaffe-racer-route") {
+  let name = String(input ?? "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
+    .trim()
+    .replace(/\.gpx$/i, "")
+    .replace(/[. ]+$/, "");
+  return `${name || fallback}.gpx`;
+}
+// GPX 1.1 with the waypoints as a route (<rte>) and the road geometry as a
+// track (<trk>). coords are GeoJSON [lon, lat(, ele)] pairs.
+export function buildGPX({ name, stops = [], coords = [], time = new Date() }) {
+  const pt = (tag, p, label) =>
+    `<${tag} lat="${Number(p.lat).toFixed(6)}" lon="${Number(p.lon).toFixed(6)}">${label ? `<name>${xmlEsc(label)}</name>` : ""}</${tag}>`;
+  const rte = stops
+    .filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lon))
+    .map((s) => "    " + pt("rtept", s, s.name))
+    .join("\n");
+  const trk = coords
+    .map((c) => "      " + pt("trkpt", { lat: c[1], lon: c[0] }))
+    .join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Kaffe Racer" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata><name>${xmlEsc(name)}</name><time>${time.toISOString()}</time></metadata>
+  <rte>
+    <name>${xmlEsc(name)}</name>
+${rte}
+  </rte>
+  <trk>
+    <name>${xmlEsc(name)}</name>
+    <trkseg>
+${trk}
+    </trkseg>
+  </trk>
+</gpx>
+`;
+}

@@ -77,6 +77,9 @@ body {
   margin-top: 1px;
 }
 .live {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   margin-left: auto;
   background: #edf7dc;
   color: #587c22;
@@ -332,16 +335,6 @@ body {
 }
 .btn svg {
   width: 15px;
-}
-.proxybadge {
-  height: 39px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  color: var(--muted);
-  font: 500 9px "DM Mono";
-  letter-spacing: 0.5px;
 }
 .routebtn {
   height: 47px;
@@ -1350,4 +1343,65 @@ body.map-3d #map .leaflet-control {
 .maplibregl-popup-content {
   font: inherit;
   color: #152018;
+}
+
+/* READY only while the app and the proxy are both reachable. */
+.live .dot {
+  display: inline-block;
+}
+.live.notready {
+  background: #fde3e1;
+  color: #c4382f;
+}
+.live.notready .dot {
+  background: #e8554b;
+}
+.dark .live.notready {
+  background: #3a2321;
+  color: #ff9a92;
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.gpxdialog {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 18px;
+  width: min(320px, 90vw);
+  box-shadow: var(--shadow);
+}
+.gpxdialog::backdrop {
+  background: #0007;
+}
+.gpxdialog label {
+  display: block;
+  font: 500 10px "DM Mono";
+  letter-spacing: 1.4px;
+  color: var(--muted);
+  margin-bottom: 7px;
+}
+.gpxdialog input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--ink);
+  padding: 0 11px;
+  font: 500 14px "DM Sans";
+}
+.gpxbtns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+.gpxbtns .save {
+  background: var(--green);
+  border-color: var(--green);
+  color: #182016;
 }

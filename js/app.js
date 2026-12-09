@@ -6,7 +6,9 @@ import {
   bearingDegrees,
   buildCumulative,
   distanceBand,
+  buildGPX,
   formatTime,
+  gpxFileName,
   getTurnArrow,
   haversine,
   matchSpeedLimits,
@@ -417,6 +419,7 @@ function clearRoute(preserveNavigation = false) {
   }
   view3d.setRoute(null);
   routeData = null;
+  updateExportBtn();
   speedLimits = null;
   speedLimitLoad++;
   setCameras(null);
@@ -1054,6 +1057,45 @@ function parseGPX(txt) {
   notify(`${pts.length} GPX points loaded · ${stops.length} route stops`);
 }
 $("#gpxBtn").onclick = () => $("#gpxFile").click();
+// ---- GPX export ------------------------------------------------------------
+function updateExportBtn() {
+  const btn = $("#gpxExportBtn");
+  if (btn) btn.disabled = !routeData;
+}
+function downloadGPX(fileName) {
+  const gpx = buildGPX({
+    name: fileName.replace(/\.gpx$/i, ""),
+    stops: stops.filter((s) => !s.pending),
+    coords: routeData.features[0].geometry.coordinates,
+  });
+  const url = URL.createObjectURL(
+    new Blob([gpx], { type: "application/gpx+xml" }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+$("#gpxExportBtn").onclick = () => {
+  if (!routeData) return notify("Plan a route first.");
+  const dialog = $("#gpxDialog");
+  $("#gpxName").value = "kaffe-racer-route.gpx";
+  dialog.showModal?.();
+  $("#gpxName").focus();
+  $("#gpxName").select?.();
+};
+$("#gpxCancel").onclick = () => $("#gpxDialog").close?.();
+$("#gpxForm").onsubmit = (e) => {
+  e.preventDefault();
+  if (!routeData) return;
+  const fileName = gpxFileName($("#gpxName").value);
+  $("#gpxDialog").close?.();
+  downloadGPX(fileName);
+  notify(`Saved ${fileName}`);
+};
 $("#gpxFile").onchange = async (e) => {
   let f = e.target.files[0];
   if (!f) return;
@@ -1106,6 +1148,7 @@ function applyRoute(data, { fit = true } = {}) {
   if (routeLayer) map.removeLayer(routeLayer);
   if (routeCoreLayer) map.removeLayer(routeCoreLayer);
   routeData = data;
+  updateExportBtn();
   view3d.setRoute(f);
   routeLayer = L.geoJSON(f, {
     style: {
@@ -1378,15 +1421,49 @@ $("#offlineClear").onclick = async () => {
   notify("Offline map deleted");
 };
 $("#baseMap").onchange = (e) => setBaseMap(e.target.value);
+// READY (top right) means the device is online and the proxy answers.
+const PROXY_CHECK_MS = 30000,
+  PROXY_TIMEOUT_MS = 6000;
+let proxyUp = true;
+function showReady() {
+  const ok = navigator.onLine !== false && proxyUp;
+  $("#readyBadge")?.classList.toggle("notready", !ok);
+  const text = $("#readyText");
+  if (text) text.textContent = ok ? "READY" : "NOT READY";
+}
+async function checkProxy() {
+  if (navigator.onLine === false) {
+    proxyUp = false;
+    return showReady();
+  }
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), PROXY_TIMEOUT_MS);
+  try {
+    // no-cors: any answer from the Worker counts, only a network failure or
+    // a timeout means it cannot be reached.
+    await fetch(`${ORS_PROXY}/`, {
+      mode: "no-cors",
+      cache: "no-store",
+      signal: ctl.signal,
+    });
+    proxyUp = true;
+  } catch {
+    proxyUp = false;
+  }
+  clearTimeout(timer);
+  showReady();
+}
 function showConnection() {
   const el = $("#serviceStatus");
   const off = navigator.onLine === false;
   el.classList.toggle("offline", off);
   el.innerHTML = `<i class="dot"></i> ${off ? "OFFLINE · SAVED MAPS" : "MAPS ONLINE"}`;
+  checkProxy();
 }
 window.addEventListener("online", showConnection);
 window.addEventListener("offline", showConnection);
 showConnection();
+setInterval(checkProxy, PROXY_CHECK_MS).unref?.();
 refreshOfflineState();
 $("#navigateBtn").onclick = () => {
   if (stops.length < 2)

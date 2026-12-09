@@ -41,9 +41,8 @@
             />
           </div>
           <div class="wordmark">Kaffe Racer<span>ROUTE YOUR OWN WAY</span></div>
-          <div class="live">
-            <i class="dot" style="display: inline-block; margin-right: 5px"></i
-            >READY
+          <div class="live" id="readyBadge" role="status">
+            <i class="dot"></i><span id="readyText">READY</span>
           </div>
         </header>
         <div class="eyebrow">YOUR RIDE</div>
@@ -185,12 +184,16 @@
               <path d="M12 15V3m-4 4 4-4 4 4M5 13v7h14v-7" /></svg
             >Import GPX
           </button>
-          <div
-            class="proxybadge"
-            title="Directions are sent through your private Cloudflare proxy"
-          >
-            <i class="dot"></i> PROXY CONNECTED
-          </div>
+          <button class="btn" id="gpxExportBtn" type="button" disabled>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+            >
+              <path d="M12 3v12m-4-4 4 4 4-4M5 13v7h14v-7" /></svg
+            >Export GPX
+          </button>
           <input
             id="gpxFile"
             type="file"
@@ -239,6 +242,23 @@
           ><span id="themeLabel">AUTO THEME · DAYLIGHT</span>
         </footer>
       </aside>
+      <dialog id="gpxDialog" class="gpxdialog">
+        <form method="dialog" id="gpxForm">
+          <label for="gpxName">File name</label>
+          <input
+            id="gpxName"
+            type="text"
+            value="kaffe-racer-route.gpx"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+          <div class="gpxbtns">
+            <button class="btn" id="gpxCancel" type="button">Cancel</button>
+            <button class="btn save" id="gpxSave" type="submit">Save</button>
+          </div>
+        </form>
+      </dialog>
       <section class="mapwrap">
         <div id="map"></div>
         <div id="map3d" hidden></div>

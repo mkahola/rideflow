@@ -724,3 +724,42 @@ test("camera prompts in English and Finnish", async () => {
     "Speed camera · 140 m · limit 80",
   );
 });
+
+test("gpxFileName: always ends in .gpx, strips unsafe characters", async () => {
+  const { gpxFileName } = await import("../js/nav-core.js");
+  assert.equal(gpxFileName("Sunday ride"), "Sunday ride.gpx");
+  assert.equal(gpxFileName("trip.GPX"), "trip.gpx");
+  assert.equal(gpxFileName("a/b:c*?.gpx"), "abc.gpx");
+  assert.equal(gpxFileName("   "), "kaffe-racer-route.gpx");
+  assert.equal(
+    gpxFileName("x.gpx.gpx"),
+    "x.gpx.gpx".replace(/\.gpx\.gpx$/, ".gpx.gpx"),
+  );
+});
+
+test("buildGPX: waypoints as route, road geometry as track, escaped names", async () => {
+  const { buildGPX } = await import("../js/nav-core.js");
+  const gpx = buildGPX({
+    name: "A & B",
+    stops: [
+      { lat: 60.1, lon: 24.9, name: "Start <here>" },
+      { lat: NaN, lon: 24.9, name: "skipped" },
+      { lat: 60.2, lon: 25, name: "End" },
+    ],
+    coords: [
+      [24.9, 60.1],
+      [25, 60.2],
+    ],
+    time: new Date("2026-12-09T12:00:00Z"),
+  });
+  assert.match(gpx, /^<\?xml version="1.0" encoding="UTF-8"\?>/);
+  assert.match(gpx, /<name>A &amp; B<\/name>/);
+  assert.match(
+    gpx,
+    /<rtept lat="60.100000" lon="24.900000"><name>Start &lt;here&gt;<\/name>/,
+  );
+  assert.equal((gpx.match(/<rtept /g) || []).length, 2);
+  assert.equal((gpx.match(/<trkpt /g) || []).length, 2);
+  assert.match(gpx, /<trkpt lat="60.200000" lon="25.000000"><\/trkpt>/);
+  assert.match(gpx, /2026-12-09T12:00:00.000Z/);
+});
