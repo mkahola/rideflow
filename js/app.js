@@ -134,7 +134,7 @@ const SIM_SPEED_KMH = 80; // route simulator speed
 // -1 = zoom out one level, +1 = zoom in one level.
 const TURN_ZOOM_DELTA = 1; // zoom in this many levels near a turn (capped at 19)
 const IDLE_ZOOM = 16; // zoom when not navigating
-const RIDER_SCREEN_Y = 0.7; // rider triangle sits 1/4 above the bottom edge
+const RIDER_SCREEN_Y = 0.75; // rider triangle sits 1/4 above the bottom edge
 // While navigating, anything that would rebuild the route (and therefore end
 // navigation) is blocked, so a stray tap on a bumpy road can't cancel guidance.
 function editingLocked() {
@@ -189,7 +189,7 @@ const BASE_MAPS = {
   street3d: {
     label: "Street map 3D",
     three: true,
-    navMinZoom: 18,
+    navMinZoom: 19,
   },
 };
 const MAP_KEY = "rideflow-basemap";
@@ -1738,6 +1738,10 @@ function followHeading(moving) {
   if (!document.body.classList.contains("heading-up")) {
     document.body.classList.add("heading-up"); // map element grows, see css
     window.lastMapHeading = -(map.getBearing?.() ?? 0);
+    // Moving: the default navigation zoom of the chosen map, as when navigating.
+    const at = window.riderMarker?.getLatLng();
+    if (at && Math.abs(map.getZoom() - navMinZoom()) > 0.01)
+      centreOnRider(at.lat, at.lng, navMinZoom());
   }
   const current = window.lastMapHeading ?? window.navArrowDirection,
     delta = ((window.navArrowDirection - current + 540) % 360) - 180;

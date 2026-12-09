@@ -1457,3 +1457,32 @@ body.navigation-active .mutebtn {
     left: 252px; /* clear of the speed, limit and distance boxes */
   }
 }
+
+/* Speed limit sign above the current speed, only when a limit is known; the
+   distance to the finish next to the speed box. */
+.speedcol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.limit-sign.unknown,
+.limit-sign.fi.unknown {
+  display: none;
+}
+.speedbadge {
+  align-items: flex-end;
+}
+/* Voice mute: bottom right, just left of the zoom buttons */
+.mutebtn {
+  right: 54px;
+  bottom: 21px; /* level with the lower zoom button */
+  width: 34px;
+  height: 34px;
+}
+@media (orientation: landscape) {
+  .navbanner {
+    left: 192px; /* clear of the speed and distance boxes */
+    right: 108px; /* clear of the mute and zoom buttons */
+  }
+}
