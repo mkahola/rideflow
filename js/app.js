@@ -338,18 +338,52 @@ function pin(n) {
     iconAnchor: [13, 25],
   });
 }
+// Imported GPX routes show only a start flag and a finish flag.
+const FLAG_START =
+  '<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><path d="M8 3v27" stroke="#1d241f" stroke-width="2.6" stroke-linecap="round"/><path d="M9.3 4.5 28 10l-18.7 5.5Z" fill="#2fa84f" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+const FLAG_FINISH = (() => {
+  let cells = "";
+  for (let r = 0; r < 3; r++)
+    for (let c = 0; c < 4; c++)
+      if ((r + c) % 2 === 0)
+        cells += `<rect x="${9 + c * 5}" y="${4 + r * 4}" width="5" height="4" fill="#111"/>`;
+  return `<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><path d="M8 3v27" stroke="#1d241f" stroke-width="2.6" stroke-linecap="round"/><rect x="9" y="4" width="20" height="12" fill="#fff"/>${cells}<rect x="9" y="4" width="20" height="12" fill="none" stroke="#111" stroke-width="1"/></svg>`;
+})();
+function flagIcon(kind) {
+  return L.divIcon({
+    className: "flagpin",
+    html: kind === "start" ? FLAG_START : FLAG_FINISH,
+    iconSize: [32, 32],
+    iconAnchor: [8, 30],
+  });
+}
 function draw(fitMap = true) {
   markers.forEach((m) => map.removeLayer(m));
   markers = [];
   const stops3d = [];
+  const shown = stops
+    .map((s, i) => i)
+    .filter(
+      (i) =>
+        !stops[i].pending &&
+        Number.isFinite(stops[i].lat) &&
+        Number.isFinite(stops[i].lon) &&
+        !(i === 0 && startMode === "current"),
+    );
+  const gpxRoute = stops.some((s) => s.gpx);
   stops.forEach((s, i) => {
-    if (s.pending || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return;
+    if (!shown.includes(i)) return;
+    let flag = null;
+    if (gpxRoute) {
+      if (i === shown.at(-1)) flag = "finish";
+      else if (i === shown[0]) flag = "start";
+      else return; // waypoints of an imported route stay hidden
+    }
     // The live location is the blue arrow, not a waypoint; a start address is
     // the first waypoint and gets pin 1.
-    if (i === 0 && startMode === "current") return;
     const number = startMode === "current" ? i : i + 1;
     let m = L.marker([s.lat, s.lon], {
-      icon: pin(number),
+      icon: flag ? flagIcon(flag) : pin(number),
       draggable: i !== 0 && !editingLocked(),
     }).addTo(map);
     const popupHtml = `<b>${i === 0 ? "START" : i === stops.length - 1 ? "DESTINATION" : "WAYPOINT"} ${number}</b><br>${esc(s.name)}<br><button class="popupbtn" data-remove="${i}">Remove stop</button>`;
@@ -367,6 +401,7 @@ function draw(fitMap = true) {
       number,
       html: popupHtml,
       draggable: i !== 0 && !editingLocked(),
+      flag: flag ? (flag === "start" ? FLAG_START : FLAG_FINISH) : null,
     });
   });
   view3d.setStops(stops3d);
@@ -400,6 +435,7 @@ function draw(fitMap = true) {
 // A waypoint pin was dropped somewhere new (flat or 3D map).
 function moveStop(i, p) {
   if (editingLocked() || !stops[i]) return draw(false);
+  stops.forEach((s) => delete s.gpx);
   stops[i].lat = p.lat;
   stops[i].lon = p.lng;
   stops[i].name = "Pinned waypoint";
@@ -449,6 +485,7 @@ function removeStop(i) {
   if (editingLocked()) return notify("End navigation to edit stops.");
   if (i === 0)
     return notify("The route always starts from your current location.");
+  stops.forEach((s) => delete s.gpx);
   stops.splice(i, 1);
   setStopEditing(false);
   draw(false);
@@ -561,6 +598,7 @@ function scheduleRouteBuild({ fit = true } = {}) {
 map.on("click", (e) => {
   if (editingLocked()) return;
   const p = e.latlng;
+  stops.forEach((s) => delete s.gpx);
   stops.push({
     name: "Map waypoint",
     lat: p.lat,
@@ -1049,6 +1087,7 @@ function parseGPX(txt) {
       ...p,
       name: p.name || "GPX point " + (i + 1),
       type: i === sampled.length - 1 ? "end" : "waypoint",
+      gpx: true,
     })),
   ];
   draw(false);

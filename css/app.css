@@ -1405,3 +1405,13 @@ body.map-3d #map .leaflet-control {
   border-color: var(--green);
   color: #182016;
 }
+
+.flagpin {
+  background: none;
+  border: 0;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5));
+}
+.pin3d.flagpin {
+  width: 32px;
+  height: 32px;
+}

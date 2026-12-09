@@ -418,10 +418,13 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     for (const s of stops) {
       const el = document.createElement("div");
       el.className = "pin3d";
-      el.innerHTML = `<div class="numberpin"><i>${Number(s.number)}</i></div>`;
+      el.innerHTML =
+        s.flag || `<div class="numberpin"><i>${Number(s.number)}</i></div>`;
+      if (s.flag) el.className = "pin3d flagpin";
       const marker = new gl.Marker({
         element: el,
-        anchor: "bottom",
+        anchor: s.flag ? "bottom-left" : "bottom",
+        offset: s.flag ? [-8, 0] : [0, 0],
         draggable: !!s.draggable,
         pitchAlignment: "viewport",
         rotationAlignment: "viewport",
