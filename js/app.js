@@ -116,7 +116,7 @@ let cameras = null,
 const REROUTE_AFTER_FIXES = 5;
 const REROUTE_COOLDOWN_MS = 20000;
 const ARRIVAL_M = 30;
-const SIM_SPEED_KMH = 30; // route simulator speed
+const SIM_SPEED_KMH = 80; // route simulator speed
 // Default navigation zoom comes from the base map, see navMinZoom().
 // Zoom change while approaching a turn: 0 = keep the zoom steady,
 // -1 = zoom out one level, +1 = zoom in one level.
