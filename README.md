@@ -18,6 +18,7 @@ PWA: no build step, no framework.
 | `rideflow.html` | The app page (`index.html` just redirects to it) |
 | `css/app.css` | Styles |
 | `js/app.js` | UI, map, GPS and navigation loop (ES module) |
+| `js/map3d.js` | Streetmap 3D: MapLibre GL canvas (OpenFreeMap tiles, extruded buildings) that mirrors the Leaflet camera with a tilt; loaded only when chosen, falls back to the flat street map |
 | `js/nav-core.js` | Pure helpers: geometry, snapping, step maths, speech bands |
 | `js/offline.js` | Offline map storage: tile download queue, saved route (Cache Storage) |
 | `sw.js` | Service worker: app shell, tile cache, offline-map lookup |

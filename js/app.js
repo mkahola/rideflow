@@ -41,6 +41,7 @@ import {
   readSavedRoute,
   writeSavedRoute,
 } from "./offline.js";
+import { ATTRIBUTION as MAP3D_ATTRIBUTION, createView3D } from "./map3d.js";
 const $ = (s) => document.querySelector(s);
 let stops = [
     {
@@ -169,6 +170,13 @@ const BASE_MAPS = {
     },
     navMinZoom: 16,
   },
+  // The street map as a tilted 3D view (MapLibre + OpenFreeMap, see
+  // js/map3d.js). The flat street map shows while it loads and if it cannot.
+  street3d: {
+    label: "Street map 3D",
+    three: true,
+    navMinZoom: 18,
+  },
 };
 const MAP_KEY = "rideflow-basemap";
 let baseMap = "street";
@@ -176,14 +184,48 @@ try {
   const saved = localStorage.getItem(MAP_KEY);
   if (saved in BASE_MAPS) baseMap = saved;
 } catch {}
-let tiles = null;
+let tiles = null,
+  map3dToken = 0;
+const view3d = createView3D({
+  host: $("#map3d"),
+  map,
+  hooks: {
+    mode: () =>
+      navActive
+        ? "nav"
+        : document.body.classList.contains("heading-up")
+          ? "idle"
+          : "still",
+    visibleSize: () => visibleMapSize(),
+    riderOffsetY: () => {
+      const h = visibleMapSize().y;
+      return Math.min(h * RIDER_SCREEN_Y, h - 18) - h / 2;
+    },
+    rider: () => {
+      const m = window.riderMarker;
+      if (!m || !window.lastFix) return null;
+      const at = m.getLatLng();
+      return { lat: at.lat, lng: at.lng, dir: window.navArrowDirection ?? 0 };
+    },
+    onClick: (latlng) => map.fire("click", { latlng }),
+    onUserDrag: () => map.fire("dragstart"),
+    onStopMove: (i, lat, lng) => moveStop(i, { lat, lng }),
+    onStopSelect: (on) => setStopEditing(on),
+    onStopRemove: (i) => removeStop(i),
+    get cameraHtml() {
+      return CAMERA_SVG;
+    },
+  },
+});
 function setBaseMap(name, { remember = true } = {}) {
   if (!(name in BASE_MAPS)) return;
   baseMap = name;
   if (tiles) map.removeLayer(tiles);
   const def = BASE_MAPS[name];
-  tiles = L.tileLayer(def.url, {
-    ...def.options,
+  // Streetmap 3D borrows the flat street map until its own canvas is ready.
+  const flat = def.three ? BASE_MAPS.street : def;
+  tiles = L.tileLayer(flat.url, {
+    ...flat.options,
     updateWhenZooming: true,
     updateWhenIdle: false,
     keepBuffer: 4,
@@ -191,6 +233,24 @@ function setBaseMap(name, { remember = true } = {}) {
   tiles.bringToBack();
   // Maastokartta always stays in its daylight colours, also in night mode.
   document.body.classList.toggle("map-topo", name === "topo");
+  document.body.classList.remove("map-3d");
+  map.attributionControl?.removeAttribution(MAP3D_ATTRIBUTION);
+  const mine = ++map3dToken;
+  if (def.three) {
+    view3d.enable().then((ok) => {
+      if (mine !== map3dToken) return;
+      if (!ok) {
+        setBaseMap("street", { remember: false });
+        notify("3D map unavailable · using the flat street map");
+        return;
+      }
+      if (tiles) map.removeLayer(tiles);
+      tiles = null;
+      map.setMaxZoom(19);
+      map.attributionControl?.addAttribution(MAP3D_ATTRIBUTION);
+      document.body.classList.add("map-3d");
+    });
+  } else view3d.disable();
   const select = $("#baseMap");
   if (select) select.value = name;
   if (remember)
@@ -279,6 +339,7 @@ function pin(n) {
 function draw(fitMap = true) {
   markers.forEach((m) => map.removeLayer(m));
   markers = [];
+  const stops3d = [];
   stops.forEach((s, i) => {
     if (s.pending || !Number.isFinite(s.lat) || !Number.isFinite(s.lon)) return;
     // The live location is the blue arrow, not a waypoint; a start address is
@@ -289,23 +350,24 @@ function draw(fitMap = true) {
       icon: pin(number),
       draggable: i !== 0 && !editingLocked(),
     }).addTo(map);
-    m.bindPopup(
-      `<b>${i === 0 ? "START" : i === stops.length - 1 ? "DESTINATION" : "WAYPOINT"} ${number}</b><br>${esc(s.name)}<br><button class="popupbtn" data-remove="${i}">Remove stop</button>`,
-    );
+    const popupHtml = `<b>${i === 0 ? "START" : i === stops.length - 1 ? "DESTINATION" : "WAYPOINT"} ${number}</b><br>${esc(s.name)}<br><button class="popupbtn" data-remove="${i}">Remove stop</button>`;
+    m.bindPopup(popupHtml);
     m.on("dragstart", () => setStopEditing(true));
     m.on("dragend", (e) => {
       setStopEditing(false);
-      if (editingLocked()) return draw(false);
-      let p = e.target.getLatLng();
-      stops[i].lat = p.lat;
-      stops[i].lon = p.lng;
-      stops[i].name = "Pinned waypoint";
-      stops[i].pending = false;
-      draw(false);
-      scheduleRouteBuild({ fit: false });
+      moveStop(i, e.target.getLatLng());
     });
     markers.push(m);
+    stops3d.push({
+      index: i,
+      lat: s.lat,
+      lon: s.lon,
+      number,
+      html: popupHtml,
+      draggable: i !== 0 && !editingLocked(),
+    });
   });
+  view3d.setStops(stops3d);
   $("#stopCount").textContent = `${stops.length} STOPS`;
   $("#stoplist").innerHTML = stops
     .map((s, i) => {
@@ -333,6 +395,16 @@ function draw(fitMap = true) {
     map.fitBounds(bounds.pad(0.35), { animate: false });
   }
 }
+// A waypoint pin was dropped somewhere new (flat or 3D map).
+function moveStop(i, p) {
+  if (editingLocked() || !stops[i]) return draw(false);
+  stops[i].lat = p.lat;
+  stops[i].lon = p.lng;
+  stops[i].name = "Pinned waypoint";
+  stops[i].pending = false;
+  draw(false);
+  scheduleRouteBuild({ fit: false });
+}
 function clearRoute(preserveNavigation = false) {
   if (!preserveNavigation) stopNavigation(false);
   if (routeLayer) {
@@ -343,6 +415,7 @@ function clearRoute(preserveNavigation = false) {
     map.removeLayer(routeCoreLayer);
     routeCoreLayer = null;
   }
+  view3d.setRoute(null);
   routeData = null;
   speedLimits = null;
   speedLimitLoad++;
@@ -1033,6 +1106,7 @@ function applyRoute(data, { fit = true } = {}) {
   if (routeLayer) map.removeLayer(routeLayer);
   if (routeCoreLayer) map.removeLayer(routeCoreLayer);
   routeData = data;
+  view3d.setRoute(f);
   routeLayer = L.geoJSON(f, {
     style: {
       color: "#152018",
@@ -1779,6 +1853,13 @@ function setCameras(list) {
     cameraLayer = null;
   }
   hideCameraBox();
+  view3d.setCameras(
+    (list || []).map((c) => ({
+      lat: c.lat,
+      lon: c.lon,
+      title: c.limit ? `Speed camera · limit ${c.limit}` : "Speed camera",
+    })),
+  );
   if (!list?.length) return;
   cameraLayer = L.layerGroup(
     list.map((c) =>
@@ -2591,6 +2672,7 @@ $("#voiceBtn").onclick = () => {
 };
 function setDark(on) {
   document.body.classList.toggle("dark", on);
+  view3d.setNight(on);
   $("#themeLabel").textContent =
     `${manualTheme ? "MANUAL" : "AUTO THEME"} · ${on ? "NIGHT" : "DAYLIGHT"}`;
 }

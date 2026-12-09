@@ -178,6 +178,7 @@ const mapObj = new Proxy(
       return mapObj;
     },
     getZoom: () => 15,
+    attributionControl: { addAttribution() {}, removeAttribution() {} },
     getSize: () => ({ x: 400, y: 800 }),
     getCenter: () => ({ lat: 60, lng: 24 }),
     distance: () => 0,
@@ -600,4 +601,22 @@ test("a waypoint selected for move/remove pauses the live location until it is l
   assert.equal(watchCb, null, "live watch stopped while a stop is selected");
   mapHandlers.popupclose();
   assert.ok(watchCb, "live watch resumed");
+});
+
+test("Streetmap 3D: offered in the map list; falls back to the flat street map when it cannot load", async () => {
+  await import("../js/app.js");
+  const html = (await import("node:fs")).readFileSync(
+    new URL("../rideflow.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /<option value="street3d">Street map 3D<\/option>/);
+  assert.match(html, /<div id="map3d" hidden><\/div>/);
+  assert.match(html, /connect-src[^;]*https:\/\/tiles\.openfreemap\.org/);
+  assert.match(html, /worker-src 'self' blob:/);
+  // The test page has no MapLibre and no network, so loading it fails.
+  els["#baseMap"].onchange({ target: { value: "street3d" } });
+  assert.equal(els["#baseMap"].value, "street3d", "chosen at first");
+  await sleep(30);
+  assert.equal(els["#baseMap"].value, "street", "back on the flat map");
+  assert.equal(body.classes.has("map-3d"), false);
 });

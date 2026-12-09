@@ -1,0 +1,555 @@
+// Streetmap 3D: the street map as a tilted, 3D view with extruded buildings.
+//
+// Leaflet stays the "brain" of the app (camera maths, navigation, taps). This
+// view is a MapLibre GL canvas that sits under Leaflet's controls and mirrors
+// the Leaflet camera (centre, zoom, heading) with a pitch added. Route line,
+// waypoint pins, speed cameras and the rider arrow are drawn again in MapLibre
+// because Leaflet's flat overlays cannot follow a tilted map.
+//
+// MapLibre is loaded on demand, so the other two maps cost nothing. If it (or
+// the OpenFreeMap tiles) cannot be loaded, enable() resolves to false and the
+// app stays on the flat street map.
+
+export const MAPLIBRE_VERSION = "4.7.1";
+export const MAPLIBRE_JS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.js`;
+export const MAPLIBRE_CSS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.css`;
+export const STYLE_DAY = "https://tiles.openfreemap.org/styles/liberty";
+export const STYLE_NIGHT = "https://tiles.openfreemap.org/styles/dark";
+export const ATTRIBUTION =
+  '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> ' +
+  '© <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' +
+  'Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+export const LOAD_TIMEOUT_MS = 15000;
+
+// Camera tilt in degrees: navigating, idle with the map turning, standing still.
+export const PITCH = { nav: 60, idle: 55, still: 40 };
+// Leaflet draws 256 px tiles, MapLibre 512 px tiles: the same scale is one
+// zoom level lower in MapLibre.
+export const mlZoom = (leafletZoom) => leafletZoom - 1;
+export const leafletZoom = (zoom) => zoom + 1;
+export const pitchFor = (mode) => PITCH[mode] ?? PITCH.still;
+// MapLibre padding that puts the map centre (and so the rider) `offsetY`
+// pixels below the middle of the screen.
+export const riderPadding = (offsetY) => ({
+  top: Math.max(0, offsetY * 2),
+  bottom: 0,
+  left: 0,
+  right: 0,
+});
+const NO_PADDING = { top: 0, bottom: 0, left: 0, right: 0 };
+// Is the rider where the 2D camera puts it? Then the 3D camera pins the rider
+// to the same spot; if the rider dragged the map away it follows Leaflet.
+export function isRiderLocked(dx, dy, offsetY, height) {
+  return Math.hypot(dx, dy - offsetY) < Math.max(70, height * 0.15);
+}
+const normalizeBearing = (b) => ((b % 360) + 360) % 360;
+
+// Extruded buildings for styles that only draw flat ones. Returns null when
+// the style already has 3D layers or no vector source to take buildings from.
+export function buildingLayer(style, night = false) {
+  const layers = style?.layers || [];
+  if (layers.some((l) => l.type === "fill-extrusion")) return null;
+  const source = Object.keys(style?.sources || {}).find(
+    (k) => style.sources[k].type === "vector",
+  );
+  if (!source) return null;
+  const before = layers.find((l) => l.type === "symbol")?.id;
+  const height = ["coalesce", ["get", "render_height"], 8];
+  return {
+    before,
+    layer: {
+      id: "rf-buildings-3d",
+      type: "fill-extrusion",
+      source,
+      "source-layer": "building",
+      minzoom: 13,
+      filter: ["!=", ["get", "hide_3d"], true],
+      paint: {
+        "fill-extrusion-color": [
+          "interpolate",
+          ["linear"],
+          height,
+          0,
+          night ? "#3b4540" : "#e6dfd2",
+          80,
+          night ? "#59655f" : "#c4bdae",
+        ],
+        "fill-extrusion-height": height,
+        "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+        "fill-extrusion-opacity": 0.92,
+      },
+    },
+  };
+}
+
+let loading = null;
+function addOnce(tag, attrs) {
+  const el = document.createElement(tag);
+  Object.assign(el, attrs);
+  document.head.appendChild(el);
+  return el;
+}
+// Loads MapLibre GL JS (and its stylesheet) once; resolves to the library.
+export function loadMapLibre() {
+  if (window.maplibregl) return Promise.resolve(window.maplibregl);
+  if (loading) return loading;
+  loading = new Promise((resolve, reject) => {
+    addOnce("link", { rel: "stylesheet", href: MAPLIBRE_CSS });
+    const script = addOnce("script", { src: MAPLIBRE_JS, async: true });
+    script.onload = () =>
+      window.maplibregl
+        ? resolve(window.maplibregl)
+        : reject(Error("MapLibre did not initialise"));
+    script.onerror = () => {
+      script.remove();
+      reject(Error("MapLibre could not be loaded"));
+    };
+  }).catch((e) => {
+    loading = null; // allow a retry when back online
+    throw e;
+  });
+  return loading;
+}
+
+// hooks:
+//   mode()            "nav" | "idle" | "still": decides the tilt
+//   visibleSize()     {x, y} of the part of the screen the map covers
+//   riderOffsetY()    pixels the rider sits below the screen centre
+//   rider()           {lat, lng, dir} of the live location, or null
+//   isNight()         use the dark style
+//   onClick(latlng)   tap on the map
+//   onUserDrag()      the rider started dragging the 3D map
+//   onStopMove(index, lat, lng), onStopSelect(selected), onStopRemove(index)
+//   cameraHtml        markup of the speed camera icon
+// `map` is the Leaflet map.
+export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
+  let gl = null,
+    ml = null,
+    ready = false,
+    enabled = false,
+    token = 0,
+    frame = 0,
+    night = false,
+    usingStyle = null,
+    pitch = PITCH.still,
+    lastKey = "",
+    gesture = null; // { locked, dragging } while the rider moves the map
+  let stops = [],
+    route = null,
+    cams = [],
+    stopMarkers = [],
+    camMarkers = [],
+    riderMarker = null,
+    popup = null,
+    dragEnabled = true,
+    resizeObserver = null,
+    onReady = null,
+    onFail = null,
+    failTimer = 0,
+    pending = null;
+
+  const styleUrl = () => (night ? STYLE_NIGHT : STYLE_DAY);
+
+  function fail(error) {
+    clearTimeout(failTimer);
+    const reject = onFail;
+    onReady = onFail = null;
+    teardown();
+    reject?.(error);
+  }
+
+  function teardown() {
+    enabled = false;
+    ready = false;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    clearMarkers();
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    if (ml) {
+      try {
+        ml.remove();
+      } catch {}
+      ml = null;
+    }
+    usingStyle = null;
+    lastKey = "";
+    host.hidden = true;
+  }
+
+  function clearMarkers() {
+    popup?.remove();
+    popup = null;
+    stopMarkers.forEach((m) => m.remove());
+    camMarkers.forEach((m) => m.remove());
+    riderMarker?.remove();
+    stopMarkers = [];
+    camMarkers = [];
+    riderMarker = null;
+  }
+
+  function build() {
+    host.hidden = false;
+    const c = map.getCenter();
+    usingStyle = styleUrl();
+    ml = new gl.Map({
+      container: host,
+      style: usingStyle,
+      center: [c.lng, c.lat],
+      zoom: mlZoom(map.getZoom()),
+      bearing: normalizeBearing(-(map.getBearing?.() ?? 0)),
+      pitch,
+      maxPitch: 70,
+      maxZoom: 21,
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+      attributionControl: false,
+      fadeDuration: 0,
+    });
+    ml.touchZoomRotate?.disableRotation?.();
+    ml.on("style.load", onStyleLoad);
+    ml.on("error", onError);
+    ml.on("click", onMapClick);
+    ml.on("movestart", (e) => {
+      if (!e.originalEvent) return;
+      gesture = { locked: isLocked(), dragging: false };
+    });
+    ml.on("dragstart", (e) => {
+      if (!e.originalEvent) return;
+      if (gesture) gesture.dragging = true;
+      hooks.onUserDrag?.();
+    });
+    ml.on("move", pushToLeaflet);
+    ml.on("moveend", () => {
+      if (gesture) pushToLeaflet();
+      gesture = null;
+      lastKey = ""; // re-sync with Leaflet on the next frame
+    });
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => ml?.resize());
+      resizeObserver.observe(host);
+    }
+    failTimer = setTimeout(
+      () => fail(Error("3D map timed out")),
+      LOAD_TIMEOUT_MS,
+    );
+  }
+
+  function onStyleLoad() {
+    clearTimeout(failTimer);
+    installLayers();
+    if (!ready) {
+      ready = true;
+      const resolve = onReady;
+      onReady = onFail = null;
+      renderStops();
+      renderCameras();
+      resolve?.(true);
+    }
+  }
+
+  function onError(e) {
+    // Tile and glyph hiccups while riding are normal; only a style that cannot
+    // be loaded at all means the 3D map is unusable.
+    if (ready || e?.tile || e?.sourceId) return;
+    if (night && usingStyle === STYLE_NIGHT) {
+      night = false; // no dark style available: use the daylight one
+      usingStyle = STYLE_DAY;
+      ml.setStyle(STYLE_DAY, { diff: false });
+      return;
+    }
+    fail(e?.error || Error("3D map style failed"));
+  }
+
+  function installLayers() {
+    if (!ml) return;
+    const style = ml.getStyle?.();
+    const b = buildingLayer(style, night);
+    if (b && !ml.getLayer("rf-buildings-3d")) ml.addLayer(b.layer, b.before);
+    const before = style?.layers?.find((l) => l.type === "symbol")?.id;
+    if (!ml.getSource("rf-route"))
+      ml.addSource("rf-route", { type: "geojson", data: routeData() });
+    if (!ml.getLayer("rf-route-casing"))
+      ml.addLayer(
+        {
+          id: "rf-route-casing",
+          type: "line",
+          source: "rf-route",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": "#152018",
+            "line-width": 12,
+            "line-opacity": 0.3,
+          },
+        },
+        before,
+      );
+    if (!ml.getLayer("rf-route-core"))
+      ml.addLayer(
+        {
+          id: "rf-route-core",
+          type: "line",
+          source: "rf-route",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": "#0719b8",
+            "line-width": 10,
+            "line-opacity": 0.98,
+          },
+        },
+        before,
+      );
+  }
+
+  const routeData = () =>
+    route
+      ? { type: "FeatureCollection", features: [route] }
+      : { type: "FeatureCollection", features: [] };
+
+  function onMapClick(e) {
+    const t = e.originalEvent?.target;
+    if (t?.closest?.(".pin3d, .cam3d, .rider3d, .maplibregl-popup")) return;
+    hooks.onClick?.({ lat: e.lngLat.lat, lng: e.lngLat.lng });
+  }
+
+  function currentRider() {
+    const r = hooks.rider?.();
+    return r && Number.isFinite(r.lat) && Number.isFinite(r.lng) ? r : null;
+  }
+
+  // Is the 2D camera keeping the rider at the usual spot of the screen?
+  function isLocked() {
+    const r = currentRider();
+    if (!r) return false;
+    const size = map.getSize(),
+      p = map.latLngToContainerPoint([r.lat, r.lng]),
+      offsetY = hooks.riderOffsetY();
+    return isRiderLocked(
+      p.x - size.x / 2,
+      p.y - size.y / 2,
+      offsetY,
+      hooks.visibleSize().y,
+    );
+  }
+
+  // The rider moved the 3D map: hand the new view back to Leaflet.
+  function pushToLeaflet() {
+    if (!gesture || !ml) return;
+    const zoom = leafletZoom(ml.getZoom());
+    if (gesture.dragging || !gesture.locked) {
+      const el = ml.getContainer?.() ?? host;
+      const c = ml.unproject([el.clientWidth / 2, el.clientHeight / 2]);
+      map.setView([c.lat, c.lng], zoom, { animate: false });
+    } else map.setZoom(zoom, { animate: false });
+  }
+
+  function step() {
+    frame = requestAnimationFrame(step);
+    if (!ml || !ready) return;
+    const r = currentRider();
+    updateRider(r);
+    const mode = hooks.mode();
+    const wantDrag = mode !== "nav";
+    if (wantDrag !== dragEnabled) {
+      dragEnabled = wantDrag;
+      wantDrag ? ml.dragPan?.enable() : ml.dragPan?.disable();
+    }
+    if (gesture) return; // the rider is moving the map right now
+    const target = pitchFor(mode);
+    pitch =
+      Math.abs(target - pitch) < 0.3 ? target : pitch + (target - pitch) * 0.15;
+    const c = map.getCenter(),
+      z = map.getZoom(),
+      bearing = normalizeBearing(-(map.getBearing?.() ?? 0)),
+      locked = r ? isLocked() : false,
+      offsetY = locked ? hooks.riderOffsetY() : 0,
+      size = hooks.visibleSize();
+    const centre = locked ? [r.lng, r.lat] : [c.lng, c.lat];
+    const key = [
+      centre[0].toFixed(7),
+      centre[1].toFixed(7),
+      z.toFixed(3),
+      bearing.toFixed(2),
+      pitch.toFixed(1),
+      offsetY.toFixed(1),
+      size.y,
+    ].join();
+    if (key === lastKey) return;
+    lastKey = key;
+    ml.jumpTo({
+      center: centre,
+      zoom: mlZoom(z),
+      bearing,
+      pitch,
+      padding: locked ? riderPadding(offsetY) : NO_PADDING,
+    });
+  }
+
+  function updateRider(r) {
+    if (!r) {
+      riderMarker?.remove();
+      riderMarker = null;
+      return;
+    }
+    if (!riderMarker) {
+      const el = document.createElement("div");
+      el.className = "rider3d";
+      el.innerHTML =
+        '<div class="location-arrow"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 2 44 45 24 35 4 45Z" fill="#287be0" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M24 8 38 38 24 31Z" fill="#78b6ff"/></svg></div>';
+      riderMarker = new gl.Marker({
+        element: el,
+        pitchAlignment: "map",
+        rotationAlignment: "map",
+      })
+        .setLngLat([r.lng, r.lat])
+        .addTo(ml);
+    }
+    riderMarker.setLngLat([r.lng, r.lat]);
+    riderMarker.setRotation(Number.isFinite(r.dir) ? r.dir : 0);
+  }
+
+  function renderStops() {
+    popup?.remove();
+    popup = null;
+    stopMarkers.forEach((m) => m.remove());
+    stopMarkers = [];
+    if (!ml || !ready) return;
+    for (const s of stops) {
+      const el = document.createElement("div");
+      el.className = "pin3d";
+      el.innerHTML = `<div class="numberpin"><i>${Number(s.number)}</i></div>`;
+      const marker = new gl.Marker({
+        element: el,
+        anchor: "bottom",
+        draggable: !!s.draggable,
+        pitchAlignment: "viewport",
+        rotationAlignment: "viewport",
+      })
+        .setLngLat([s.lon, s.lat])
+        .addTo(ml);
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openPopup(s);
+      });
+      marker.on("dragstart", () => hooks.onStopSelect?.(true));
+      marker.on("dragend", () => {
+        hooks.onStopSelect?.(false);
+        const p = marker.getLngLat();
+        hooks.onStopMove?.(s.index, p.lat, p.lng);
+      });
+      stopMarkers.push(marker);
+    }
+  }
+
+  function openPopup(s) {
+    popup?.remove();
+    popup = new gl.Popup({
+      offset: [0, -30],
+      closeButton: true,
+      closeOnClick: false,
+      maxWidth: "240px",
+    })
+      .setLngLat([s.lon, s.lat])
+      .setHTML(s.html)
+      .addTo(ml);
+    hooks.onStopSelect?.(true);
+    const mine = popup;
+    popup.on("close", () => {
+      if (popup === mine) popup = null;
+      hooks.onStopSelect?.(false);
+    });
+    popup
+      .getElement?.()
+      ?.querySelector("[data-remove]")
+      ?.addEventListener("click", (ev) => {
+        hooks.onStopRemove?.(Number(ev.currentTarget.dataset.remove));
+      });
+  }
+
+  function renderCameras() {
+    camMarkers.forEach((m) => m.remove());
+    camMarkers = [];
+    if (!ml || !ready) return;
+    for (const c of cams) {
+      const el = document.createElement("div");
+      el.className = "camera-pin cam3d";
+      el.title = c.title || "Speed camera";
+      el.style.width = el.style.height = "30px";
+      el.innerHTML = hooks.cameraHtml || "";
+      el.addEventListener("click", (ev) => ev.stopPropagation());
+      camMarkers.push(
+        new gl.Marker({
+          element: el,
+          pitchAlignment: "viewport",
+          rotationAlignment: "viewport",
+        })
+          .setLngLat([c.lon, c.lat])
+          .addTo(ml),
+      );
+    }
+  }
+
+  return {
+    // Resolves true when the 3D map is showing, false if it cannot be used.
+    enable() {
+      if (ready) return Promise.resolve(true);
+      if (pending) return pending;
+      enabled = true;
+      const mine = ++token;
+      pending = (async () => {
+        try {
+          gl = await loader();
+        } catch {
+          if (mine === token) teardown();
+          return false;
+        }
+        if (mine !== token || !enabled) return false;
+        return new Promise((resolve) => {
+          onReady = resolve;
+          onFail = () => resolve(false);
+          try {
+            build();
+          } catch (e) {
+            fail(e);
+            return;
+          }
+          frame = requestAnimationFrame(step);
+        });
+      })().finally(() => {
+        pending = null;
+      });
+      return pending;
+    },
+    // Leaves 3D and frees the GL context (it is rebuilt on the next enable).
+    disable() {
+      token++;
+      clearTimeout(failTimer);
+      const resolve = onReady;
+      onReady = onFail = null;
+      teardown();
+      resolve?.(false);
+    },
+    isReady: () => ready,
+    setNight(on) {
+      if (night === !!on) return;
+      night = !!on;
+      if (ml && ready && usingStyle !== styleUrl()) {
+        usingStyle = styleUrl();
+        ml.setStyle(usingStyle, { diff: false });
+      }
+    },
+    setStops(list) {
+      stops = list || [];
+      renderStops();
+    },
+    setRoute(feature) {
+      route = feature || null;
+      if (ml && ready) ml.getSource("rf-route")?.setData(routeData());
+    },
+    setCameras(list) {
+      cams = list || [];
+      renderCameras();
+    },
+  };
+}

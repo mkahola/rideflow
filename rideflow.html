@@ -18,7 +18,7 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.de https://ors-proxy.mika-kahola.workers.dev; connect-src 'self' https://ors-proxy.mika-kahola.workers.dev https://unpkg.com https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee https://overpass.openstreetmap.fr https://maps.mail.ru; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.de https://tiles.openfreemap.org https://ors-proxy.mika-kahola.workers.dev; connect-src 'self' https://ors-proxy.mika-kahola.workers.dev https://tiles.openfreemap.org https://unpkg.com https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee https://overpass.openstreetmap.fr https://maps.mail.ru; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Kaffe racer — Motorcycle navigation</title>
     <link rel="preconnect" href="https://unpkg.com" />
@@ -150,6 +150,7 @@
             ><span>Base map</span
             ><select id="baseMap">
               <option value="street">Street map</option>
+              <option value="street3d">Street map 3D</option>
               <option value="topo">Topographic (Maastokartta)</option>
             </select></label
           >
@@ -244,10 +245,21 @@
       </aside>
       <section class="mapwrap">
         <div id="map"></div>
+        <div id="map3d" hidden></div>
         <div class="camerabox" id="cameraBox" hidden role="status">
           <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
-            <circle cx="16" cy="16" r="14" fill="#fff" stroke="#e32636" stroke-width="3" />
-            <path d="M8 12.5h3l1.4-2.2h7.2l1.4 2.2h3a1 1 0 0 1 1 1V22a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1z" fill="#111" />
+            <circle
+              cx="16"
+              cy="16"
+              r="14"
+              fill="#fff"
+              stroke="#e32636"
+              stroke-width="3"
+            />
+            <path
+              d="M8 12.5h3l1.4-2.2h7.2l1.4 2.2h3a1 1 0 0 1 1 1V22a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1z"
+              fill="#111"
+            />
             <circle cx="16" cy="17.5" r="3.6" fill="#fff" />
             <circle cx="16" cy="17.5" r="1.9" fill="#111" />
           </svg>

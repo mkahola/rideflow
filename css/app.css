@@ -1301,3 +1301,41 @@ body.heading-up .leaflet-control-container {
     transform: none;
   }
 }
+
+/* Streetmap 3D (js/map3d.js): a MapLibre canvas under Leaflet's controls.
+   Leaflet keeps doing the camera maths but its own panes are hidden. */
+#map3d {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: #e8e9de;
+}
+.dark #map3d {
+  background: #131916;
+}
+body.map-3d #map {
+  pointer-events: none;
+}
+body.map-3d #map .leaflet-pane {
+  visibility: hidden;
+}
+body.map-3d #map .leaflet-control {
+  pointer-events: auto;
+}
+.rider3d {
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+}
+.pin3d {
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+}
+.cam3d {
+  cursor: pointer;
+}
+.maplibregl-popup-content {
+  font: inherit;
+  color: #152018;
+}
