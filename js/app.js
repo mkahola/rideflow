@@ -1840,11 +1840,9 @@ function showSpeedLimit(limit, finland = false) {
   sign.classList.toggle("long", String(limit).length > 2);
 }
 // ---- Speed cameras ----------------------------------------------------------
+// The Finnish speed camera road sign (assets/speed-camera.png).
 const CAMERA_SVG =
-  '<svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">' +
-  '<circle cx="16" cy="16" r="14" fill="#fff" stroke="#e32636" stroke-width="3"/>' +
-  '<path d="M8 12.5h3l1.4-2.2h7.2l1.4 2.2h3a1 1 0 0 1 1 1V22a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1z" fill="#111"/>' +
-  '<circle cx="16" cy="17.5" r="3.6" fill="#fff"/><circle cx="16" cy="17.5" r="1.9" fill="#111"/></svg>';
+  '<img src="./assets/speed-camera.png" width="30" height="30" alt="" draggable="false">';
 function setCameras(list) {
   cameras = list;
   cameraLoad++;
