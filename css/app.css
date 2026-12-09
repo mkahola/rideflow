@@ -363,7 +363,8 @@ body {
   cursor: wait;
 }
 .navigatebtn {
-  height: 128px;
+  height: 64px;
+  flex-shrink: 0;
   border: 0;
   background: #9bd256;
   color: #f4f7f1;
@@ -387,21 +388,6 @@ body {
 .dark .navigatebtn {
   background: #c9f36b;
   color: #17201b;
-}
-.simulatebtn {
-  height: 36px;
-  width: 100%;
-  margin-top: 5px;
-  border: 1px dashed var(--line);
-  background: var(--panel);
-  color: var(--muted);
-  border-radius: 9px;
-  font: 600 10px "DM Sans";
-  cursor: pointer;
-}
-.simulatebtn:disabled {
-  opacity: 0.45;
-  cursor: wait;
 }
 .navbanner {
   position: absolute;

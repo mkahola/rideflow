@@ -453,39 +453,20 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   assert.equal(mapCalls.invalidateSize.at(-1)?.animate, false);
 });
 
-test("simulation mode & Finnish prompts", async () => {
-  // Verify simulation runs cleanly, sets view + bearing synchronously, and stops cleanly.
+test("Finnish navigation prompts", async () => {
+  // End the route left by the preceding scenario, then build a fresh test route.
   mapCalls.setView.length = 0;
   mapCalls.setBearing.length = 0;
   spoken.length = 0;
   spokenUtterances.length = 0;
 
-  els["#simulateBtn"].onclick();
-  assert.ok(
-    body.classes.has("navigation-active"),
-    "simulation activates navigation",
-  );
-  assert.ok(
-    mapCalls.setView.length >= 1,
-    "simulation sets camera view immediately",
-  );
-  assert.equal(
-    mapCalls.setView.at(-1)?.opts?.animate,
-    false,
-    "simulation commits initial view without animation",
-  );
-  assert.ok(
-    mapCalls.setBearing.length >= 1,
-    "simulation applies bearing rotation",
-  );
-  assert.ok(spoken.some((s) => s.startsWith("Navigation started.")));
   els["#navigateBtn"].onclick();
-  assert.ok(
-    !body.classes.has("navigation-active"),
-    "the Navigate button ends a simulation",
-  );
+  await sleep(200);
+  assert.ok(body.classes.has("navigation-active"), "navigation starts");
+  els["#navigateBtn"].onclick();
+  assert.ok(!body.classes.has("navigation-active"), "navigation stops");
   assert.equal(els["#stopCount"].textContent, "1 STOPS", "waypoints cleared");
-  // Rebuild the route the rest of this test rides: from the rider to two taps.
+  // Build the route the rest of this test rides: from the rider to two taps.
   Object.assign(stubGps, { latitude: 60.01, longitude: 24.03 });
   mapHandlers.click({ latlng: { lat: 60.0, lng: 24.05 } });
   mapHandlers.click({ latlng: { lat: 60.002, lng: 24.04 } });

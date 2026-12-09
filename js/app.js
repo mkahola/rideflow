@@ -51,9 +51,7 @@ const NAV_START_LABEL = '<span style="font-size:15px">➤</span>Navigate',
 // The Navigate button doubles as the stop button while a ride is on.
 function syncNavButton() {
   $("#navigateBtn").innerHTML =
-    navActive || navStarting || simulationActive
-      ? NAV_STOP_LABEL
-      : NAV_START_LABEL;
+    navActive || navStarting ? NAV_STOP_LABEL : NAV_START_LABEL;
 }
 let stops = [
     {
@@ -96,11 +94,6 @@ let stops = [
   onRouteFixes = 0,
   offRouteActive = false,
   navProgrammaticZoom = null,
-  simulationTimer = null,
-  simulationFinishTimer = null,
-  simulationActive = false,
-  simulationDistance = 0,
-  simulationLastTime = 0,
   wakeLockSentinel = null,
   wakeLockPending = false,
   navStarting = false,
@@ -128,7 +121,6 @@ const REROUTE_AFTER_FIXES = 5;
 const REROUTE_COOLDOWN_MS = 20000;
 const ARRIVAL_M = 30;
 const TURN_BANNER_M = 500; // the turn instruction box shows this close to a turn
-const SIM_SPEED_KMH = 80; // route simulator speed
 // Default navigation zoom comes from the base map, see navMinZoom().
 // Zoom change while approaching a turn: 0 = keep the zoom steady,
 // -1 = zoom out one level, +1 = zoom in one level.
@@ -487,7 +479,6 @@ function clearRoute(preserveNavigation = false) {
   $("#steps").innerHTML =
     '<div style="font-size:10px;color:var(--muted);padding:12px 2px">Your turn-by-turn directions will appear here.</div>';
   $("#stepBadge").textContent = "Add a waypoint to build a route";
-  $("#simulateBtn").disabled = true;
 }
 // While a waypoint is selected for moving or removing (popup open, or being
 // dragged) the live location stands still, so the map does not shift under the
@@ -499,7 +490,7 @@ function setStopEditing(on) {
   if (on) {
     stopIdleFollow();
     stopLiveLocation();
-  } else if (!navActive && !navStarting && !simulationActive)
+  } else if (!navActive && !navStarting)
     startLiveLocation();
 }
 function removeStop(i) {
@@ -606,18 +597,15 @@ function scheduleRouteBuild({ fit = true } = {}) {
   clearRoute();
   if (stops.length < 2) {
     $("#navigateBtn").disabled = false;
-    $("#simulateBtn").disabled = true;
     return;
   }
   if (startMode === "address" && !startLocationLocked) {
     $("#stepBadge").textContent = "Enter a starting address";
     $("#navigateBtn").disabled = true;
-    $("#simulateBtn").disabled = true;
     return;
   }
   $("#stepBadge").textContent = "Calculating route…";
   $("#navigateBtn").disabled = true;
-  $("#simulateBtn").disabled = true;
   routeBuildTimer = setTimeout(() => {
     routeBuildTimer = null;
     buildRoute({ serial, fit });
@@ -1274,7 +1262,6 @@ async function buildRoute({
   }
   if (startMode === "address" && !startLocationLocked) {
     $("#navigateBtn").disabled = true;
-    $("#simulateBtn").disabled = true;
     if (startNavigation) {
       navStarting = false;
       syncNavButton();
@@ -1338,7 +1325,6 @@ async function buildRoute({
   } finally {
     if (serial === routeBuildSerial) {
       $("#navigateBtn").disabled = false;
-      $("#simulateBtn").disabled = false;
     }
   }
 }
@@ -1476,7 +1462,6 @@ async function loadSavedRoute() {
   speedLimits = savedRoute.speedLimits ?? null;
   setCameras(savedRoute.cameras ?? null);
   $("#navigateBtn").disabled = false;
-  $("#simulateBtn").disabled = false;
   offlineButtons();
   closePlanner();
 }
@@ -1535,9 +1520,9 @@ window.addEventListener("offline", showConnection);
 showConnection();
 setInterval(checkProxy, PROXY_CHECK_MS).unref?.();
 refreshOfflineState();
-// One button starts and stops navigation (also a simulated ride).
+// One button starts and stops navigation.
 $("#navigateBtn").onclick = () => {
-  if (navActive || navStarting || simulationActive) {
+  if (navActive || navStarting) {
     closePlanner();
     return endRide();
   }
@@ -1684,7 +1669,7 @@ function updateIdleSpeedLimit(lat, lon, heading = null, speedMs = null) {
     fetchIdleWays(lat, lon);
 }
 function onLivePosition(pos) {
-  if (navActive || navStarting || simulationActive || stopEditing) return;
+  if (navActive || navStarting || stopEditing) return;
   const { latitude: lat, longitude: lon } = pos.coords;
   liveLast = [lon, lat];
   if (recentreOnFix) {
@@ -1835,10 +1820,10 @@ function speak(text) {
   u.volume = 1;
   speechSynthesis.speak(u);
 }
-function startNavigationMode({ simulate = false } = {}) {
+function startNavigationMode() {
   if (!routeData || !navSteps.length)
     return notify("Build a route before navigating.");
-  if (!simulate && !navigator.geolocation)
+  if (!navigator.geolocation)
     return notify("Location is not available in this browser.");
   navStarting = false;
   navActive = true;
@@ -1855,13 +1840,11 @@ function startNavigationMode({ simulate = false } = {}) {
   window.lastMapHeading = null;
   stopHeadingEase();
   showSpeedLimit(null);
-  const coords = prepareNavProgress();
+  prepareNavProgress();
   // The turn box only appears shortly before a turn (see TURN_BANNER_M).
   $("#navBanner").hidden = true;
   showDistanceLeft(null);
-  $("#mapstatus").textContent = simulate
-    ? `· SIMULATING AT ${SIM_SPEED_KMH} KM/H`
-    : "· NAVIGATION ACTIVE";
+  $("#mapstatus").textContent = "· NAVIGATION ACTIVE";
   $("#navigateBtn").innerHTML = NAV_STOP_LABEL;
   speak(
     navPrompt(
@@ -1870,76 +1853,17 @@ function startNavigationMode({ simulate = false } = {}) {
       turnInstruction(navSteps[0], promptLang),
     ),
   );
-  if (simulate) {
-    simulationActive = true;
-    $("#simulateBtn").textContent = "Stop simulation";
-    simulationDistance = 0;
-    simulationLastTime = 0;
-    const tick = () => {
-      if (!simulationActive) return;
-      const now = performance.now(),
-        routeLength = routeCumulative[routeCumulative.length - 1] || 0;
-      if (simulationLastTime)
-        simulationDistance +=
-          Math.max(0, now - simulationLastTime) * (SIM_SPEED_KMH / 3600);
-      simulationLastTime = now;
-      const distance = Math.min(simulationDistance, routeLength);
-      let i = 0;
-      while (
-        i < routeCumulative.length - 2 &&
-        routeCumulative[i + 1] < distance
-      )
-        i++;
-      const a = coords[i],
-        b = coords[Math.min(i + 1, coords.length - 1)],
-        segmentLength = Math.max(
-          0.001,
-          routeCumulative[Math.min(i + 1, routeCumulative.length - 1)] -
-            routeCumulative[i],
-        ),
-        fraction = Math.max(
-          0,
-          Math.min(1, (distance - routeCumulative[i]) / segmentLength),
-        ),
-        latitude = a[1] + (b[1] - a[1]) * fraction,
-        longitude = a[0] + (b[0] - a[0]) * fraction,
-        heading = bearingDegrees(a, b);
-      onNavPosition({
-        coords: {
-          latitude,
-          longitude,
-          heading,
-          speed: SIM_SPEED_KMH / 3.6,
-          accuracy: 4,
-        },
-        timestamp: Date.now(),
-      });
-      if (distance >= routeLength) {
-        clearInterval(simulationTimer);
-        simulationTimer = null;
-        simulationFinishTimer = setTimeout(() => {
-          if (!simulationActive) return;
-          simulationActive = false;
-          endRide(false);
-          notify(navPrompt("simFinished", promptLang));
-        }, 1000);
-      }
-    };
-    tick();
-    if (simulationActive) simulationTimer = setInterval(tick, 1000);
-  } else {
-    if (navWatchId !== null) navigator.geolocation.clearWatch(navWatchId);
-    navWatchId = navigator.geolocation.watchPosition(
-      onNavPosition,
-      (err) =>
-        notify(
-          err.code === 1
-            ? "Location permission is needed for navigation."
-            : "GPS signal lost. Waiting for location…",
-        ),
-      { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
-    );
-  }
+  if (navWatchId !== null) navigator.geolocation.clearWatch(navWatchId);
+  navWatchId = navigator.geolocation.watchPosition(
+    onNavPosition,
+    (err) =>
+      notify(
+        err.code === 1
+          ? "Location permission is needed for navigation."
+          : "GPS signal lost. Waiting for location…",
+      ),
+    { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
+  );
   if (navigator.vibrate) navigator.vibrate(80);
 }
 async function enterAndroidFullscreen() {
@@ -2550,7 +2474,6 @@ function onNavPosition(pos) {
   }
   if (
     offRouteActive &&
-    !simulationActive &&
     !rerouting &&
     offRouteFixes >= REROUTE_AFTER_FIXES &&
     Date.now() - lastRerouteAt > REROUTE_COOLDOWN_MS
@@ -2770,7 +2693,7 @@ async function rerouteFrom(lat, lon) {
     );
     const newStops = [here, ...kept];
     const data = await requestRoute(newStops);
-    if (!navActive || simulationActive || routeData !== previous) return;
+    if (!navActive || routeData !== previous) return;
     stops = newStops;
     startLocationLocked = true;
     applyRoute(data, { fit: false });
@@ -2803,18 +2726,6 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
     clearTimeout(arrivalTimer);
     arrivalTimer = null;
   }
-  if (simulationTimer !== null) {
-    clearInterval(simulationTimer);
-    simulationTimer = null;
-  }
-  if (simulationFinishTimer !== null) {
-    clearTimeout(simulationFinishTimer);
-    simulationFinishTimer = null;
-  }
-  simulationActive = false;
-  simulationDistance = 0;
-  simulationLastTime = 0;
-  $("#simulateBtn").textContent = `▶ Simulate route · ${SIM_SPEED_KMH} km/h`;
   document.body.classList.remove("navigation-active", "heading-up");
   idlePausedUntil = 0;
   if (navZoomedStep >= 0 && map.getZoom() !== navBaseZoom)
@@ -2855,7 +2766,7 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   startLiveLocation();
   if (showToast) notify(navPrompt("navEnded", promptLang));
 }
-// A ride is over (finish reached, simulation done or the rider pressed End):
+// A ride is over (finish reached or the rider pressed End):
 // no track and no waypoints are left, and the map returns to the rider.
 function endRide(showToast = true) {
   stopNavigation(showToast);
@@ -2884,16 +2795,6 @@ function endRide(showToast = true) {
     centreOnRider(here[1], here[0]);
   }
 }
-$("#simulateBtn").onclick = () => {
-  if (simulationActive) {
-    endRide();
-    return;
-  }
-  if (!routeData) return notify("Add a waypoint to build a route.");
-  stopNavigation(false);
-  closePlanner();
-  startNavigationMode({ simulate: true });
-};
 $("#voiceBtn").onclick = () => {
   navMuted = !navMuted;
   $("#voiceBtn").textContent = navMuted ? "🔇" : "🔊";

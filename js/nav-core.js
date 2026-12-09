@@ -306,8 +306,6 @@ export function navPrompt(key, lang = "en", a, b, c) {
           ? `Nopeusvalvontakamera nyt${lim}`
           : `Speed camera now${lim}`;
     }
-    case "simFinished":
-      return fi ? "Reittisimulaatio valmis" : "Route simulation finished";
     case "navEnded":
       return fi ? "Navigointi päättyi" : "Navigation ended";
     case "langLocked":

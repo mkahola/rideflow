@@ -9,7 +9,6 @@ PWA: no build step, no framework.
 - Automatic rerouting when you leave the route; arrival announcement.
 - Route options: avoid highways, toll roads, ferries.
 - Offline app shell and cached map tiles (service worker).
-- A built-in simulator (30 km/h, `SIM_SPEED_KMH` in `js/app.js`) for trying navigation without riding.
 
 ## Layout
 
