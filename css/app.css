@@ -54,8 +54,14 @@ body {
   place-items: center;
   color: #182016;
 }
-.brandmark svg {
-  width: 22px;
+.brandmark {
+  overflow: hidden;
+}
+.brandmark img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
 }
 .wordmark {
   font-weight: 800;
