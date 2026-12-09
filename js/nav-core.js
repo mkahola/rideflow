@@ -209,7 +209,6 @@ export function distanceBand(remaining) {
   if (remaining > 200) return "far";
   if (remaining > 100) return "200m";
   if (remaining > 50) return "100m";
-  if (remaining > 0) return "50m";
   return "now";
 }
 
@@ -293,8 +292,8 @@ export function navPrompt(key, lang = "en", a, b, c) {
           ? `Nopeusvalvontakamera ${a} metrin päässä${lim}`
           : `Speed camera in ${a} meters${lim}`
         : fi
-          ? `Nopeusvalvontakamera nyt${lim}`
-          : `Speed camera now${lim}`;
+          ? `Nopeusvalvontakamera nyt`
+          : `Speed camera now`;
     }
     case "cameraBox": {
       const lim = b ? (fi ? ` · rajoitus ${b}` : ` · limit ${b}`) : "";
