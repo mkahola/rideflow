@@ -448,7 +448,7 @@ test("cameras: asks Overpass for speed cameras near the points; one point is eno
         id: 5,
         lat: 60.2000001,
         lon: 24.9,
-        tags: { highway: "speed_camera", maxspeed: "80" },
+        tags: { highway: "speed_camera", maxspeed: "80", direction: "NE" },
       },
       { type: "node", id: 5, lat: 60.2, lon: 24.9, tags: {} },
       {
@@ -464,9 +464,10 @@ test("cameras: asks Overpass for speed cameras near the points; one point is eno
   const res = await worker.fetch(camReq({ points: [[60.2, 24.9]] }), env());
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), {
+    radius: 40,
     cameras: [
-      { id: 5, lat: 60.2, lon: 24.9, maxspeed: "80" },
-      { id: 6, lat: 60.21, lon: 24.91, maxspeed: "" },
+      { id: 5, lat: 60.2, lon: 24.9, maxspeed: "80", direction: 45 },
+      { id: 6, lat: 60.21, lon: 24.91, maxspeed: "", direction: null },
     ],
   });
   assert.match(
@@ -474,6 +475,35 @@ test("cameras: asks Overpass for speed cameras near the points; one point is eno
     /node\["highway"="speed_camera"\]\(around:40,60\.20000,24\.90000\)/,
   );
   assert.match(seen, /node\["enforcement"="maxspeed"\]/);
+});
+
+test("cameras: a wider search radius is honoured (and echoed), capped at 5 km", async () => {
+  const seen = [];
+  stubFetch((u, init) => {
+    seen.push(decodeURIComponent(String(init.body)));
+    return overpassJson([
+      {
+        type: "node",
+        id: 7,
+        lat: 60.2,
+        lon: 24.9,
+        tags: { highway: "speed_camera", "camera:direction": "275" },
+      },
+    ]);
+  });
+  const a = await worker.fetch(
+    camReq({ points: [[60.2, 24.9]], radius: 3000 }),
+    env(),
+  );
+  const body = await a.json();
+  assert.equal(body.radius, 3000);
+  assert.equal(body.cameras[0].direction, 275);
+  assert.match(seen[0], /around:3000,/);
+  const b = await worker.fetch(
+    camReq({ points: [[60.2, 24.9]], radius: 99999 }),
+    env(),
+  );
+  assert.equal((await b.json()).radius, 5000);
 });
 
 test("cameras: bad input is 400, Overpass trouble is 502 with the reason", async () => {

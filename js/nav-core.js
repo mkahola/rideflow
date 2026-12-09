@@ -727,13 +727,46 @@ export const CAMERA_PASSED_M = -20; // the box goes away this far past it
 
 // Overpass: fixed speed cameras (OpenStreetMap highway=speed_camera, or
 // enforcement=maxspeed) within 40 m of a polyline of [lat, lon] points.
-export function overpassCameraQuery(points) {
+export function overpassCameraQuery(points, radius = 40) {
   const line = points.map(([la, lo]) => `${la.toFixed(5)},${lo.toFixed(5)}`);
-  const near = `(around:40,${line.join(",")})`;
+  const near = `(around:${radius},${line.join(",")})`;
   return `[out:json][timeout:25];(node["highway"="speed_camera"]${near};node["enforcement"="maxspeed"]${near};);out;`;
 }
 
-// Overpass JSON -> [{ id, lat, lon, limit }] (limit 0 = not tagged)
+// OSM direction tag (degrees or N/NE/...) -> degrees the camera faces, or null
+const CARDINAL_DEG = {
+  N: 0,
+  NNE: 22.5,
+  NE: 45,
+  ENE: 67.5,
+  E: 90,
+  ESE: 112.5,
+  SE: 135,
+  SSE: 157.5,
+  S: 180,
+  SSW: 202.5,
+  SW: 225,
+  WSW: 247.5,
+  W: 270,
+  WNW: 292.5,
+  NW: 315,
+  NNW: 337.5,
+};
+export function parseCameraDirection(value) {
+  const raw = String(value ?? "")
+    .trim()
+    .toUpperCase();
+  if (raw in CARDINAL_DEG) return CARDINAL_DEG[raw];
+  const deg = Number(raw);
+  return raw !== "" && Number.isFinite(deg) && deg >= 0 && deg <= 360
+    ? deg % 360
+    : null;
+}
+// Smallest difference between two compass angles, 0..180
+export const angleDiff = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+
+// Overpass JSON -> [{ id, lat, lon, limit, direction }]
+// (limit 0 = not tagged, direction null = not tagged)
 export function camerasFromOverpass(data) {
   const seen = new Set();
   return (data?.elements || [])
@@ -750,7 +783,24 @@ export function camerasFromOverpass(data) {
       lat: +e.lat.toFixed(5),
       lon: +e.lon.toFixed(5),
       limit: parseMaxspeed(e.tags?.maxspeed) || 0,
+      direction: parseCameraDirection(
+        e.tags?.direction ?? e.tags?.["camera:direction"],
+      ),
     }));
+}
+
+// Is this camera one the rider is driving TOWARDS (and so one to warn about)?
+// A camera faces the traffic it photographs, so with a direction tag the rider
+// must travel roughly against it. Without one, the camera has to be on the
+// rider's own side of the road (the right lane), not on the other carriageway:
+// `right` is how many metres to the right of the travel line it stands
+// (negative = left), judged with a few metres of slack for GPS and OSM error.
+export const CAMERA_SIDE_SLACK_M = 3;
+export function cameraApplies(cam, heading, slackM = CAMERA_SIDE_SLACK_M) {
+  if (Number.isFinite(cam?.direction) && Number.isFinite(heading))
+    return angleDiff(heading, cam.direction + 180) <= 90;
+  if (Number.isFinite(cam?.right)) return cam.right >= -slackM;
+  return true;
 }
 
 // Put cameras on a route ([lon, lat] coords + cumulative metres): the ones
@@ -781,9 +831,17 @@ export function placeCamerasOnRoute(
         best = {
           dist: d,
           along: cumulative[i] + t * (cumulative[i + 1] - cumulative[i]),
+          // metres to the right of the route (negative: left of it)
+          right: (vx * ay - vy * ax) / Math.sqrt(len2),
+          heading: bearingDegrees(coords[i], coords[i + 1]),
         };
     }
-    if (best) placed.push({ ...cam, along: best.along, dist: best.dist });
+    if (best) {
+      const { right, heading, ...rest } = best;
+      const entry = { ...cam, ...rest, right, routeHeading: heading };
+      entry.warn = cameraApplies(entry, heading);
+      placed.push(entry);
+    }
   }
   placed.sort((a, b) => a.along - b.along);
   return placed.filter((c, i) => i === 0 || c.along - placed[i - 1].along > 10);
@@ -821,6 +879,29 @@ export function cameraAlerts(
     }
   }
   return { events, active };
+}
+
+// Idle riding (no route): cameras up to 200 m ahead (within 30 degrees of the
+// heading) that the rider is driving towards. Same result as cameraAlerts,
+// with the straight-line distance standing in for the distance along a route.
+// Without a direction tag the side of the road is judged from the bearing, with
+// more slack the further away the camera is.
+export const IDLE_CAMERA_CONE_DEG = 30;
+export function idleCameraAlerts(cameras, here, heading, fired = new Map()) {
+  if (!Number.isFinite(heading)) return { events: [], active: null };
+  const ahead = [];
+  for (const cam of cameras) {
+    const to = [cam.lon, cam.lat],
+      d = haversine(here, to);
+    if (d > CAMERA_STEPS[0] + 20) continue;
+    const bearing = bearingDegrees(here, to),
+      off = ((bearing - heading + 540) % 360) - 180; // + = to the right
+    if (Math.abs(off) > IDLE_CAMERA_CONE_DEG) continue;
+    const right = d * Math.sin(rad(off));
+    if (!cameraApplies({ ...cam, right }, heading, 4 + d * 0.05)) continue;
+    ahead.push({ ...cam, along: d });
+  }
+  return cameraAlerts(ahead, 0, fired);
 }
 
 const xmlEsc = (s) =>

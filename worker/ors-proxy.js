@@ -150,9 +150,10 @@ async function readPoints(request, origin) {
     return {
       error: json(413, { error: { message: "Request too large." } }, origin),
     };
-  let points;
+  let points, body;
   try {
-    points = JSON.parse(raw).points;
+    body = JSON.parse(raw);
+    points = body.points;
   } catch {
     return {
       error: json(400, { error: { message: "Invalid JSON." } }, origin),
@@ -182,7 +183,7 @@ async function readPoints(request, origin) {
         origin,
       ),
     };
-  return { points };
+  return { points, body };
 }
 
 // Runs an Overpass query. Tries each server until one sends usable JSON: a
@@ -267,12 +268,46 @@ async function maxSpeed(request, origin) {
 }
 
 // Fixed speed cameras (OpenStreetMap highway=speed_camera or
-// enforcement=maxspeed) within 40 m of a polyline of points.
-// Returns { cameras: [{ id, lat, lon, maxspeed }] } ("maxspeed" as tagged).
+// enforcement=maxspeed) within `radius` metres (default 40, at most 5000) of
+// a polyline of points.
+// Returns { radius, cameras: [{ id, lat, lon, maxspeed, direction }] }:
+// "maxspeed" as tagged, "direction" in degrees the camera faces (or null).
+const CARDINALS = {
+  N: 0,
+  NNE: 22.5,
+  NE: 45,
+  ENE: 67.5,
+  E: 90,
+  ESE: 112.5,
+  SE: 135,
+  SSE: 157.5,
+  S: 180,
+  SSW: 202.5,
+  SW: 225,
+  WSW: 247.5,
+  W: 270,
+  WNW: 292.5,
+  NW: 315,
+  NNW: 337.5,
+};
+function cameraDirection(tags = {}) {
+  const raw = String(tags.direction ?? tags["camera:direction"] ?? "")
+    .trim()
+    .toUpperCase();
+  if (raw in CARDINALS) return CARDINALS[raw];
+  const n = Number(raw);
+  return raw !== "" && Number.isFinite(n) && n >= 0 && n <= 360
+    ? n % 360
+    : null;
+}
 async function speedCameras(request, origin) {
-  const { points, error } = await readPoints(request, origin);
+  const { points, body, error } = await readPoints(request, origin);
   if (error) return error;
-  const near = `(around:40,${linePoints(points)})`;
+  const radius = Math.min(
+    5000,
+    Math.max(40, Math.round(Number(body?.radius) || 40)),
+  );
+  const near = `(around:${radius},${linePoints(points)})`;
   const query = `[out:json][timeout:25];(node["highway"="speed_camera"]${near};node["enforcement"="maxspeed"]${near};);out;`;
   const { data, failure } = await askOverpass(query);
   if (!data)
@@ -296,8 +331,9 @@ async function speedCameras(request, origin) {
       lat: +e.lat.toFixed(5),
       lon: +e.lon.toFixed(5),
       maxspeed: e.tags?.maxspeed ? String(e.tags.maxspeed).slice(0, 20) : "",
+      direction: cameraDirection(e.tags),
     }));
-  return json(200, { cameras }, origin);
+  return json(200, { radius, cameras }, origin);
 }
 
 export default {

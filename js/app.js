@@ -29,6 +29,7 @@ import {
   camerasFromOverpass,
   placeCamerasOnRoute,
   cameraAlerts,
+  idleCameraAlerts,
   speedQueryChunks,
   stepIcon,
   turnInstruction,
@@ -45,6 +46,15 @@ import {
 } from "./offline.js";
 import { ATTRIBUTION as MAP3D_ATTRIBUTION, createView3D } from "./map3d.js";
 const $ = (s) => document.querySelector(s);
+const NAV_START_LABEL = '<span style="font-size:15px">➤</span>Navigate',
+  NAV_STOP_LABEL = '<span style="font-size:15px">■</span>Stop navigation';
+// The Navigate button doubles as the stop button while a ride is on.
+function syncNavButton() {
+  $("#navigateBtn").innerHTML =
+    navActive || navStarting || simulationActive
+      ? NAV_STOP_LABEL
+      : NAV_START_LABEL;
+}
 let stops = [
     {
       name: "Current location",
@@ -109,6 +119,7 @@ let stops = [
 let speedLimits = null,
   speedLimitLoad = 0;
 // Speed cameras along the route: [{ id, lat, lon, limit, along }]
+let idleCameras = []; // cameras around the rider while idling
 let cameras = null,
   cameraLoad = 0,
   cameraLayer = null,
@@ -116,6 +127,7 @@ let cameras = null,
 const REROUTE_AFTER_FIXES = 5;
 const REROUTE_COOLDOWN_MS = 20000;
 const ARRIVAL_M = 30;
+const TURN_BANNER_M = 500; // the turn instruction box shows this close to a turn
 const SIM_SPEED_KMH = 80; // route simulator speed
 // Default navigation zoom comes from the base map, see navMinZoom().
 // Zoom change while approaching a turn: 0 = keep the zoom steady,
@@ -405,9 +417,18 @@ function draw(fitMap = true) {
     });
   });
   view3d.setStops(stops3d);
-  $("#stopCount").textContent = `${stops.length} STOPS`;
+  // An imported GPX track's points stay out of the list: one summary row.
+  const gpxCount = stops.filter((s) => s.gpx).length;
+  $("#stopCount").textContent =
+    `${stops.length - gpxCount + (gpxCount ? 1 : 0)} STOPS`;
+  let gpxRow = false;
   $("#stoplist").innerHTML = stops
     .map((s, i) => {
+      if (s.gpx) {
+        if (gpxRow) return "";
+        gpxRow = true;
+        return `<div class="stop end"><span class="pin"></span><div class="stopinfo"><div class="stopname">GPX track</div><div class="stopmeta">IMPORTED · ${gpxCount} points · start and finish flags</div></div><button class="remove" title="Remove GPX track" data-remove-gpx="1">×</button></div>`;
+      }
       let position = s.pending
           ? i === 0 && startMode === "address"
             ? "Choose a starting address"
@@ -492,7 +513,14 @@ function removeStop(i) {
   scheduleRouteBuild({ fit: false });
 }
 window.removeStop = removeStop;
+function removeGpxTrack() {
+  if (editingLocked()) return notify("End navigation to edit stops.");
+  stops = stops.filter((s) => !s.gpx);
+  draw(false);
+  scheduleRouteBuild({ fit: false });
+}
 $("#stoplist").addEventListener("click", (e) => {
+  if (e.target.closest("[data-remove-gpx]")) return removeGpxTrack();
   const b = e.target.closest("[data-remove]");
   if (b) removeStop(Number(b.dataset.remove));
 });
@@ -1238,6 +1266,7 @@ async function buildRoute({
     $("#navigateBtn").disabled = false;
     if (startNavigation) {
       navStarting = false;
+      syncNavButton();
       exitAndroidFullscreen();
       $("#navBanner").hidden = true;
     }
@@ -1248,6 +1277,7 @@ async function buildRoute({
     $("#simulateBtn").disabled = true;
     if (startNavigation) {
       navStarting = false;
+      syncNavButton();
       exitAndroidFullscreen();
       $("#navBanner").hidden = true;
     }
@@ -1297,6 +1327,7 @@ async function buildRoute({
       notify(e.message);
       if (startNavigation) {
         navStarting = false;
+        syncNavButton();
         exitAndroidFullscreen();
         $("#navBanner").hidden = true;
         $("#navInstruction").textContent = "Navigation not started";
@@ -1504,12 +1535,18 @@ window.addEventListener("offline", showConnection);
 showConnection();
 setInterval(checkProxy, PROXY_CHECK_MS).unref?.();
 refreshOfflineState();
+// One button starts and stops navigation (also a simulated ride).
 $("#navigateBtn").onclick = () => {
+  if (navActive || navStarting || simulationActive) {
+    closePlanner();
+    return endRide();
+  }
   if (stops.length < 2)
     return notify("Add an address or tap the map to add a waypoint.");
   stopNavigation(false, true);
   enterAndroidFullscreen();
   navStarting = true;
+  syncNavButton();
   closePlanner();
   $("#navBanner").hidden = false;
   $("#navArrow").textContent = "…";
@@ -1576,7 +1613,12 @@ $(".hint").onclick = hideTip;
 const IDLE_LIMIT_NEAR_M = 30,
   IDLE_LIMIT_REFRESH_M = 400,
   IDLE_LIMIT_RETRY_MS = 30000;
-let idleWays = [],
+const IDLE_CAMERA_RADIUS_M = 3000,
+  IDLE_CAMERA_REFRESH_M = 1500;
+let idleCameraAt = null,
+  idleCameraBusy = false,
+  idleCameraFailedAt = 0,
+  idleWays = [],
   idleFetchAt = null, // [lon, lat] of the last request
   idleFetchBusy = false,
   idleFetchFailedAt = 0;
@@ -1593,6 +1635,44 @@ async function fetchIdleWays(lat, lon) {
   }
   if (liveLast && !navActive) updateIdleSpeedLimit(liveLast[1], liveLast[0]);
 }
+async function fetchIdleCameras(lat, lon) {
+  idleCameraBusy = true;
+  idleCameraAt = [lon, lat];
+  try {
+    idleCameras = await fetchCameras([[lat, lon]], IDLE_CAMERA_RADIUS_M);
+    idleCameraFailedAt = 0;
+    renderCameraIcons();
+  } catch {
+    idleCameraFailedAt = Date.now();
+  } finally {
+    idleCameraBusy = false;
+  }
+}
+// Idle camera warnings: the same voice and suggestion box as when navigating,
+// for cameras ahead on the road the rider is driving along.
+function updateIdleCameras(lat, lon, heading, speedMs) {
+  if (
+    !idleCameraBusy &&
+    Date.now() - idleCameraFailedAt >= IDLE_LIMIT_RETRY_MS &&
+    (!idleCameraAt ||
+      haversine(idleCameraAt, [lon, lat]) > IDLE_CAMERA_REFRESH_M)
+  )
+    fetchIdleCameras(lat, lon);
+  if (!idleCameras.length || !(Number(speedMs) > 1.5)) return hideCameraBox();
+  for (const id of idleCameraFired.keys()) {
+    const c = idleCameras.find((x) => x.id === id);
+    if (!c || haversine([lon, lat], [c.lon, c.lat]) > 400)
+      idleCameraFired.delete(id); // far away again: warn next time too
+  }
+  const { events, active } = idleCameraAlerts(
+    idleCameras,
+    [lon, lat],
+    heading,
+    idleCameraFired,
+  );
+  showCameraAlerts(events, active);
+}
+const idleCameraFired = new Map();
 function updateIdleSpeedLimit(lat, lon, heading = null, speedMs = null) {
   const moving = Number.isFinite(speedMs) && speedMs > 1.5, // heading is only reliable when moving
     limit = limitNearPoint(idleWays, lat, lon, moving ? heading : null);
@@ -1620,6 +1700,7 @@ function onLivePosition(pos) {
       (previousFix && haversine(previousFix, [lon, lat]) >= 8),
   );
   updateIdleSpeedLimit(lat, lon, pos.coords.heading, pos.coords.speed);
+  updateIdleCameras(lat, lon, pos.coords.heading, pos.coords.speed);
   if (liveFixes++ === 0 && stops.length < 2) centreOnRider(lat, lon);
   watchTipSpeed(pos.coords.speed);
   if (startMode !== "current") return;
@@ -1771,13 +1852,13 @@ function startNavigationMode({ simulate = false } = {}) {
   stopHeadingEase();
   showSpeedLimit(null);
   const coords = prepareNavProgress();
-  $("#navBanner").hidden = false;
+  // The turn box only appears shortly before a turn (see TURN_BANNER_M).
+  $("#navBanner").hidden = true;
+  showDistanceLeft(null);
   $("#mapstatus").textContent = simulate
     ? `· SIMULATING AT ${SIM_SPEED_KMH} KM/H`
     : "· NAVIGATION ACTIVE";
-  $("#navigateBtn").textContent = simulate
-    ? "Simulation running"
-    : "Navigation active";
+  $("#navigateBtn").innerHTML = NAV_STOP_LABEL;
   speak(
     navPrompt(
       "navStarted",
@@ -1962,19 +2043,27 @@ const CAMERA_SVG =
 function setCameras(list) {
   cameras = list;
   cameraLoad++;
+  hideCameraBox();
+  renderCameraIcons();
+}
+// Camera icons on the map: the ones along the route plus the ones found around
+// the rider while idling (every camera, whichever way it faces).
+function renderCameraIcons() {
   if (cameraLayer) {
     map.removeLayer(cameraLayer);
     cameraLayer = null;
   }
-  hideCameraBox();
+  const byId = new Map();
+  for (const c of [...idleCameras, ...(cameras || [])]) byId.set(c.id, c);
+  const list = [...byId.values()];
   view3d.setCameras(
-    (list || []).map((c) => ({
+    list.map((c) => ({
       lat: c.lat,
       lon: c.lon,
       title: c.limit ? `Speed camera · limit ${c.limit}` : "Speed camera",
     })),
   );
-  if (!list?.length) return;
+  if (!list.length) return;
   cameraLayer = L.layerGroup(
     list.map((c) =>
       L.marker([c.lat, c.lon], {
@@ -1992,6 +2081,14 @@ function setCameras(list) {
     ),
   ).addTo(map);
 }
+// Distance to the finish in km, in the box next to the speed (navigation only).
+function showDistanceLeft(meters) {
+  const el = $("#distLeft");
+  if (!el) return;
+  if (!Number.isFinite(meters)) return void (el.textContent = "—");
+  const km = Math.max(0, meters) / 1000;
+  el.textContent = km >= 100 ? String(Math.round(km)) : km.toFixed(1);
+}
 function hideCameraBox() {
   const box = $("#cameraBox");
   if (box) box.hidden = true;
@@ -2000,7 +2097,16 @@ function hideCameraBox() {
 // camera and keeps the suggestion box up until the camera has been passed.
 function updateCameraWarnings(along) {
   if (!cameras?.length || along == null) return hideCameraBox();
-  const { events, active } = cameraAlerts(cameras, along, cameraFired);
+  // Only cameras the rider drives towards (right lane), not those facing the
+  // other way or standing at the other carriageway.
+  const { events, active } = cameraAlerts(
+    cameras.filter((c) => c.warn !== false),
+    along,
+    cameraFired,
+  );
+  showCameraAlerts(events, active);
+}
+function showCameraAlerts(events, active) {
   for (const e of events)
     speak(navPrompt("cameraSpeech", promptLang, e.step, e.camera.limit));
   const box = $("#cameraBox"),
@@ -2017,27 +2123,33 @@ function updateCameraWarnings(along) {
 }
 // Fixed speed cameras within 40 m of the route (OpenStreetMap), through the
 // Worker first and the public Overpass servers when that fails.
-async function fetchCameras(points) {
+async function fetchCameras(points, radius = 40) {
   try {
     const res = await fetch(`${ORS_PROXY}/cameras`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ points }),
+      body: JSON.stringify({ points, radius }),
     });
-    if (res.ok)
-      return ((await res.json()).cameras || []).map((c) => ({
-        id: c.id,
-        lat: c.lat,
-        lon: c.lon,
-        limit: parseMaxspeed(c.maxspeed) || 0,
-      }));
+    if (res.ok) {
+      const data = await res.json();
+      // An older Worker ignores "radius" (and does not echo it): then a wide
+      // search must go to Overpass directly instead.
+      if (radius === 40 || data.radius === radius)
+        return (data.cameras || []).map((c) => ({
+          id: c.id,
+          lat: c.lat,
+          lon: c.lon,
+          limit: parseMaxspeed(c.maxspeed) || 0,
+          direction: Number.isFinite(c.direction) ? c.direction : null,
+        }));
+    }
   } catch {}
   for (const endpoint of OVERPASS_DIRECT) {
     try {
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: `data=${encodeURIComponent(overpassCameraQuery(points))}`,
+        body: `data=${encodeURIComponent(overpassCameraQuery(points, radius))}`,
       });
       if (!res.ok) continue;
       const data = JSON.parse(await res.text());
@@ -2461,9 +2573,11 @@ function onNavPosition(pos) {
   );
   updateCameraWarnings(offRouteActive ? null : along);
   const routeLength = routeCumulative[routeCumulative.length - 1] || 0;
+  showDistanceLeft(arrived ? 0 : routeLength - along);
   if (arrived || (!offRouteActive && routeLength - along <= ARRIVAL_M)) {
     if (!arrived) {
       arrived = true;
+      $("#navBanner").hidden = false;
       $("#navArrow").textContent = "🏁";
       $("#navInstruction").textContent = navPrompt("arrivedBanner", promptLang);
       $("#navDistance").textContent = navPrompt("arrivedSub", promptLang);
@@ -2581,6 +2695,12 @@ function onNavPosition(pos) {
   $("#navDistance").textContent = turnStep
     ? navPrompt("distanceToTurn", promptLang, remaining)
     : navPrompt("noMoreTurns", promptLang);
+  // The box is only up within TURN_BANNER_M of a turn (or when off the route)
+  // and goes away once the turn is behind.
+  $("#navBanner").hidden = !(
+    offRouteActive ||
+    (turnStep && remaining <= TURN_BANNER_M)
+  );
   const band = turnStep ? distanceBand(remaining) : "none";
   if (lastSpokenStep !== turnIndex || lastSpokenBand !== band) {
     if (turnStep && band !== "far")
@@ -2721,10 +2841,11 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   }
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   $("#navBanner").hidden = true;
+  showDistanceLeft(null);
   $("#mapstatus").textContent = routeData
     ? `· ${stops.length} STOPS · ${$("#distance").textContent}`
     : "· TAP MAP TO ADD A STOP";
-  $("#navigateBtn").innerHTML = '<span style="font-size:15px">➤</span>Navigate';
+  $("#navigateBtn").innerHTML = NAV_START_LABEL;
   // A finished ride leaves no track behind; the location keeps updating.
   if (finishedRide) clearRoute(true);
   startLiveLocation();
@@ -2759,7 +2880,6 @@ function endRide(showToast = true) {
     centreOnRider(here[1], here[0]);
   }
 }
-$("#stopNavBtn").onclick = () => endRide();
 $("#simulateBtn").onclick = () => {
   if (simulationActive) {
     endRide();

@@ -273,10 +273,7 @@
             <div class="navdistance" id="navDistance">—</div>
           </div>
           <div class="navcontrols">
-            <span class="wakebadge" id="wakeBadge" hidden>SCREEN AWAKE</span
-            ><button class="navctl" id="voiceBtn" title="Mute voice prompts">
-              🔊</button
-            ><button class="navctl stopnav" id="stopNavBtn">End</button>
+            <span class="wakebadge" id="wakeBadge" hidden>SCREEN AWAKE</span>
           </div>
         </div>
         <div class="maptop">
@@ -331,7 +328,23 @@
           >
             <span id="speedLimit">–</span>
           </div>
+          <div
+            class="speed-square dist-square"
+            id="distSquare"
+            aria-label="Distance to the finish"
+          >
+            <span id="distLeft">—</span>
+            <small>km left</small>
+          </div>
         </div>
+        <button
+          class="mutebtn"
+          id="voiceBtn"
+          title="Mute voice prompts"
+          aria-label="Mute voice prompts"
+        >
+          🔊
+        </button>
         <div class="mapbottom">
           <div class="hint">
             <b>TIP</b> &nbsp;Tap anywhere to add a waypoint

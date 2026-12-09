@@ -366,7 +366,11 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   );
   assert.equal(els["#navInstruction"].textContent, "Turn right onto Main");
   assert.match(els["#navDistance"].textContent, /^1\.3 km to next turn$/);
+  assert.equal(els["#navBanner"].hidden, true, "turn box: turn 1.3 km away");
+  assert.match(els["#distLeft"].textContent, /^\d+\.\d$/, "km to the finish");
+  assert.match(els["#navigateBtn"].innerHTML, /Stop navigation/);
   fix(24.02); // ~278 m before the turn
+  assert.equal(els["#navBanner"].hidden, false, "turn box within 500 m");
   fix(24.0225); // ~139 m
   fix(24.0238); // ~67 m
   fix(24.0246); // ~30 m
@@ -398,11 +402,11 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
     spoken.join(" | "),
   );
   assert.ok(spoken.includes("In 100 meters, Turn right onto Main"));
-  assert.ok(spoken.includes("In 50 meters, Turn right onto Main"));
   assert.ok(!spoken.some((s) => s.includes("200m")), "no 'In 200m meters'");
 
   // 3. After the turn there are no more turns.
   fix(24.0262);
+  assert.equal(els["#navBanner"].hidden, true, "turn box gone after the turn");
   assert.equal(els["#navInstruction"].textContent, "Continue along the route");
   assert.equal(
     els["#speedLimit"].textContent,
@@ -432,7 +436,7 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   assert.ok(spoken.includes("You have arrived at your destination."));
 
   // 6. Ending navigation clears the waypoints and re-enables editing.
-  els["#stopNavBtn"].onclick();
+  els["#navigateBtn"].onclick();
   assert.ok(!body.classes.has("navigation-active"));
   assert.equal(els["#stopCount"].textContent, "1 STOPS", "waypoints cleared");
   assert.equal(els["#distance"].textContent, "—", "track cleared");
@@ -475,10 +479,10 @@ test("simulation mode & Finnish prompts", async () => {
     "simulation applies bearing rotation",
   );
   assert.ok(spoken.some((s) => s.startsWith("Navigation started.")));
-  els["#stopNavBtn"].onclick();
+  els["#navigateBtn"].onclick();
   assert.ok(
     !body.classes.has("navigation-active"),
-    "stopNavBtn ends simulation",
+    "the Navigate button ends a simulation",
   );
   assert.equal(els["#stopCount"].textContent, "1 STOPS", "waypoints cleared");
   // Rebuild the route the rest of this test rides: from the rider to two taps.
@@ -532,7 +536,7 @@ test("simulation mode & Finnish prompts", async () => {
   fix(24.0401, 60.002);
   assert.equal(els["#navInstruction"].textContent, "Olet saapunut perille");
   assert.ok(spoken.includes("Olet saapunut määränpäähäsi."));
-  els["#stopNavBtn"].onclick();
+  els["#navigateBtn"].onclick();
 });
 
 test("index.html only redirects to rideflow.html (no second copy of the app)", async () => {

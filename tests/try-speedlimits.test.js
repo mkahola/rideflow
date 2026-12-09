@@ -371,7 +371,7 @@ test("script: speed cameras on Kehä III, warnings at 200, 100, 50 and 0 m", asy
     assert.ok(before <= want && before > want - 3, `${w.step}: ${before} m`);
   }
   assert.match(text, /"Speed camera in 200 meters"/);
-  assert.match(text, /"Speed camera now, limit 100"/);
+  assert.match(text, /"Speed camera now"/);
   assert.match(text, /camera limit 100  road limit 100/);
   assert.match(files["o/limits.html"], /Speed camera km/);
   assert.match(files["o/limits.html"], /"limit":100/);

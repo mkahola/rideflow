@@ -1415,3 +1415,45 @@ body.map-3d #map .leaflet-control {
   width: 32px;
   height: 32px;
 }
+
+/* Distance to the finish: shown only while navigating, in a box like the
+   current speed. */
+.dist-square {
+  display: none;
+}
+body.navigation-active .dist-square {
+  display: flex;
+}
+.dist-square span {
+  font-size: 28px;
+}
+/* Voice prompt mute button: its own button at the bottom right, above the zoom
+   buttons, only while navigating. */
+.mutebtn {
+  position: absolute;
+  z-index: 460;
+  right: 10px;
+  bottom: 96px;
+  width: 44px;
+  height: 44px;
+  display: none;
+  place-items: center;
+  border: 0;
+  border-radius: 14px;
+  background: #e8e8e8;
+  box-shadow: 0 2px 8px #10161040;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+body.navigation-active .mutebtn {
+  display: grid;
+}
+.dark .mutebtn {
+  background: #2a322d;
+}
+@media (orientation: landscape) {
+  .navbanner {
+    left: 252px; /* clear of the speed, limit and distance boxes */
+  }
+}

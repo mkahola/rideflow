@@ -14,6 +14,9 @@ import {
   limitNearPoint,
   overpassCameraQuery,
   camerasFromOverpass,
+  cameraApplies,
+  idleCameraAlerts,
+  parseCameraDirection,
   placeCamerasOnRoute,
   cameraAlerts,
   haversine,
@@ -165,11 +168,11 @@ test("distanceBand and bandPhrase produce sane speech", () => {
   assert.equal(distanceBand(500), "far");
   assert.equal(distanceBand(150), "200m");
   assert.equal(distanceBand(80), "100m");
-  assert.equal(distanceBand(20), "50m");
+  assert.equal(distanceBand(60), "100m");
+  assert.equal(distanceBand(20), "now", "no separate 50 m prompt any more");
   assert.equal(distanceBand(0), "now");
   // Regression: used to say "In 200m meters".
   assert.equal(bandPhrase("200m"), "In 200 meters");
-  assert.equal(bandPhrase("50m"), "In 50 meters");
   assert.equal(bandPhrase("now"), "Now");
 });
 
@@ -617,8 +620,8 @@ test("camerasFromOverpass: nodes with position and optional limit, no duplicates
     ],
   });
   assert.deepEqual(out, [
-    { id: 1, lat: 60.2, lon: 24.95, limit: 80 },
-    { id: 2, lat: 60.2, lon: 25, limit: 0 },
+    { id: 1, lat: 60.2, lon: 24.95, limit: 80, direction: null },
+    { id: 2, lat: 60.2, lon: 25, limit: 0, direction: null },
   ]);
   assert.match(
     overpassCameraQuery([
@@ -762,4 +765,72 @@ test("buildGPX: waypoints as route, road geometry as track, escaped names", asyn
   assert.equal((gpx.match(/<trkpt /g) || []).length, 2);
   assert.match(gpx, /<trkpt lat="60.200000" lon="25.000000"><\/trkpt>/);
   assert.match(gpx, /2026-12-09T12:00:00.000Z/);
+});
+
+test("parseCameraDirection: degrees and compass letters, nothing else", () => {
+  assert.equal(parseCameraDirection("90"), 90);
+  assert.equal(parseCameraDirection("360"), 0);
+  assert.equal(parseCameraDirection("ne"), 45);
+  assert.equal(parseCameraDirection("SSW"), 202.5);
+  assert.equal(parseCameraDirection("forward"), null);
+  assert.equal(parseCameraDirection(undefined), null);
+  assert.equal(parseCameraDirection("400"), null);
+});
+
+test("cameraApplies: only cameras the rider drives towards, on the right lane", () => {
+  // a camera facing south (180) watches traffic heading north (0)
+  assert.equal(cameraApplies({ direction: 180 }, 0), true);
+  assert.equal(cameraApplies({ direction: 180 }, 40), true);
+  assert.equal(cameraApplies({ direction: 180 }, 180), false, "driving away");
+  assert.equal(cameraApplies({ direction: 180 }, 100), false);
+  // no direction tag: it must not be on the other (left) side of the road
+  assert.equal(cameraApplies({ right: 4 }, 0), true, "right lane");
+  assert.equal(cameraApplies({ right: -1.5 }, 0), true, "within the slack");
+  assert.equal(cameraApplies({ right: -9 }, 0), false, "other carriageway");
+  assert.equal(cameraApplies({}, 0), true, "nothing known: warn");
+});
+
+test("placeCamerasOnRoute: which side of the route a camera is and whether to warn", () => {
+  // route runs north along lon 24.9
+  const coords = [
+    [24.9, 60.2],
+    [24.9, 60.21],
+  ];
+  const cum = buildCumulative(coords);
+  const dLon = (m) => m / (111320 * Math.cos((60.205 * Math.PI) / 180));
+  const placed = placeCamerasOnRoute(coords, cum, [
+    { id: 1, lat: 60.205, lon: 24.9 + dLon(6), limit: 0, direction: null }, // east = right
+    { id: 2, lat: 60.206, lon: 24.9 - dLon(6), limit: 0, direction: null }, // west = left
+    { id: 3, lat: 60.207, lon: 24.9 + dLon(2), limit: 0, direction: 180 }, // faces the rider
+    { id: 4, lat: 60.208, lon: 24.9 + dLon(2), limit: 0, direction: 0 }, // faces away
+  ]);
+  const by = Object.fromEntries(placed.map((c) => [c.id, c]));
+  assert.ok(by[1].right > 5 && by[1].right < 7);
+  assert.ok(by[2].right < -5 && by[2].right > -7);
+  assert.equal(by[1].warn, true);
+  assert.equal(by[2].warn, false);
+  assert.equal(by[3].warn, true);
+  assert.equal(by[4].warn, false);
+});
+
+test("idleCameraAlerts: warns for cameras ahead that face the rider, in steps", () => {
+  const here = [24.9, 60.2];
+  const north = (m) => 60.2 + m / 111320;
+  const cams = [
+    { id: 1, lat: north(150), lon: 24.9, direction: 180 },
+    { id: 2, lat: north(150), lon: 24.9, direction: 0 }, // faces away
+    { id: 3, lat: 60.2 - 100 / 111320, lon: 24.9, direction: 0 }, // behind
+  ];
+  const fired = new Map();
+  let r = idleCameraAlerts(cams.slice(0, 1), here, 0, fired);
+  assert.equal(r.events[0].step, 200);
+  assert.equal(r.active.camera.id, 1);
+  r = idleCameraAlerts(cams, here, 0, fired);
+  assert.equal(r.events.length, 0, "already announced; others do not apply");
+  r = idleCameraAlerts(cams, [24.9, north(60)], 0, fired);
+  assert.equal(r.events[0].step, 100);
+  assert.deepEqual(idleCameraAlerts(cams, here, null, new Map()), {
+    events: [],
+    active: null,
+  });
 });
