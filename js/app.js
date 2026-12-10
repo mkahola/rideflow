@@ -237,7 +237,7 @@ function setBaseMap(name, { remember = true } = {}) {
     keepBuffer: 4,
   }).addTo(map);
   tiles.bringToBack();
-  // Maastokartta always stays in its daylight colours, also in night mode.
+  // (Every map keeps its daylight colours in night mode, see setDark.)
   document.body.classList.toggle("map-topo", name === "topo");
   document.body.classList.remove("map-3d");
   map.attributionControl?.removeAttribution(MAP3D_ATTRIBUTION);
@@ -490,8 +490,7 @@ function setStopEditing(on) {
   if (on) {
     stopIdleFollow();
     stopLiveLocation();
-  } else if (!navActive && !navStarting)
-    startLiveLocation();
+  } else if (!navActive && !navStarting) startLiveLocation();
 }
 function removeStop(i) {
   if (editingLocked()) return notify("End navigation to edit stops.");
@@ -2811,7 +2810,7 @@ $("#voiceBtn").onclick = () => {
 };
 function setDark(on) {
   document.body.classList.toggle("dark", on);
-  view3d.setNight(on);
+  view3d.setNight(false); // maps stay in daylight colours, also at night
   $("#themeLabel").textContent =
     `${manualTheme ? "MANUAL" : "AUTO THEME"} · ${on ? "NIGHT" : "DAYLIGHT"}`;
 }
