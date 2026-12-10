@@ -140,9 +140,23 @@ const map = L.map("map", {
   rotate: true,
   dragRotate: false,
   shiftKeyRotate: false,
-  touchRotate: false,
+  touchRotate: true,
   fadeAnimation: false,
 }).setView([60.2055, 24.6559], 12);
+const compassButton = $("#compassBtn"),
+  compassNeedle = $("#compassNeedle");
+function updateCompass() {
+  const bearing = map.getBearing?.() ?? 0;
+  compassNeedle.style.transform = `rotate(${bearing}deg)`;
+  compassButton.title = Math.abs(bearing) < 1 ? "Map points north" : "Reset map to north";
+}
+map.on("rotate", updateCompass);
+compassButton.addEventListener("click", () => {
+  if (navActive || navStarting) return;
+  map.setBearing?.(0);
+  map._commitRotatePan?.();
+  updateCompass();
+});
 L.control.zoom({ position: "bottomright" }).addTo(map);
 map.on("zoomend", () => {
   if (!navActive || navCameraUpdating) return;

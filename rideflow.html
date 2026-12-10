@@ -300,18 +300,38 @@
               >
                 <path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z" />
               </svg></button
-            ><button class="iconbtn locbtn" id="locBtn" title="Locate me">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
+            ><div class="loc-compass-stack">
+              <button class="iconbtn locbtn" id="locBtn" title="Locate me">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                >
+                  <circle cx="12" cy="12" r="7" />
+                  <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+                  <circle cx="12" cy="12" r="2" />
+                </svg>
+              </button>
+              <button
+                class="compassbtn"
+                id="compassBtn"
+                type="button"
+                title="Reset map to north"
+                aria-label="Reset map to north"
               >
-                <circle cx="12" cy="12" r="7" />
-                <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
-                <circle cx="12" cy="12" r="2" />
-              </svg>
-            </button>
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <circle cx="32" cy="32" r="29" fill="white" />
+                  <circle cx="32" cy="32" r="28" fill="none" stroke="#d5d9d4" stroke-width="1.5" />
+                  <text x="32" y="11" text-anchor="middle" fill="#46524a" font-size="7" font-weight="800">N</text>
+                  <g id="compassNeedle">
+                    <path d="M32 15 39 34 32 30 25 34Z" fill="#e3423a" />
+                    <path d="M32 49 39 30 32 34 25 30Z" fill="#fff" stroke="#727c75" stroke-width=".8" stroke-linejoin="round" />
+                    <circle cx="32" cy="32" r="2.3" fill="#435047" />
+                  </g>
+                </svg>
+              </button>
+            </div>
           </div>
         </div>
         <div class="speedbadge" role="status" aria-label="Speed">

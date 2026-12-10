@@ -593,7 +593,43 @@ body {
 }
 .maptools {
   display: flex;
+  align-items: flex-start;
   gap: 8px;
+}
+.loc-compass-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.compassbtn {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  padding: 4px;
+  border: 1px solid #d5d9d4;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.compassbtn svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#compassNeedle {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 90ms linear;
+}
+.compassbtn:hover {
+  filter: brightness(.96);
+}
+.compassbtn:focus-visible {
+  outline: 3px solid #4986dd;
+  outline-offset: 2px;
 }
 .iconbtn {
   width: 38px;
@@ -903,7 +939,7 @@ body.navigation-active .mapbottom {
   right: 16px;
   justify-content: flex-start;
   gap: 10px;
-  align-items: center;
+  align-items: flex-start;
 }
 .maptools {
   margin-left: auto;
