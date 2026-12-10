@@ -1467,3 +1467,8 @@ body.navigation-active .mutebtn {
     right: 108px; /* clear of the mute and zoom buttons */
   }
 }
+
+.dist-square .eta {
+  color: #111;
+  font-weight: 800;
+}

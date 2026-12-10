@@ -59,6 +59,20 @@ export function formatTime(seconds) {
   return h ? `${h}h ${m % 60}m` : `${m}m`;
 }
 
+// Estimated time of arrival: the route's own travel time (seconds) scaled by
+// the part of the route still ahead. Returns a Date, or null if unknown.
+export function etaDate(now, remainingM, totalM, totalSec) {
+  if (!(totalM > 0) || !(totalSec > 0) || !Number.isFinite(remainingM))
+    return null;
+  const left = Math.min(Math.max(remainingM, 0), totalM);
+  return new Date(now.getTime() + (totalSec * left * 1000) / totalM);
+}
+// 24-hour local clock time, e.g. "07:05"
+export function formatClock(date) {
+  const p = (v) => String(v).padStart(2, "0");
+  return `${p(date.getHours())}:${p(date.getMinutes())}`;
+}
+
 // One mapping for both the banner arrow and the step list, so they can't drift.
 // ORS types: 0 left, 1 right, 2 sharp left, 3 sharp right, 4 slight left,
 // 5 slight right, 6 straight, 7 enter roundabout, 8 exit roundabout,

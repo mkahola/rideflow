@@ -835,3 +835,15 @@ test("idleCameraAlerts: warns for cameras ahead that face the rider, in steps", 
     active: null,
   });
 });
+
+test("etaDate / formatClock: travel time scaled by the distance still to go", async () => {
+  const { etaDate, formatClock } = await import("../js/nav-core.js");
+  const now = new Date(2026, 11, 10, 9, 30, 0);
+  // 100 km route that takes 2 h: 25 km left is 30 min
+  assert.equal(formatClock(etaDate(now, 25000, 100000, 7200)), "10:00");
+  assert.equal(formatClock(etaDate(now, 100000, 100000, 7200)), "11:30");
+  assert.equal(formatClock(etaDate(now, 0, 100000, 7200)), "09:30", "arrived");
+  assert.equal(etaDate(now, 5000, 0, 7200), null, "no route length");
+  assert.equal(etaDate(now, 5000, 100000, 0), null, "no travel time");
+  assert.equal(formatClock(new Date(2026, 0, 1, 7, 5)), "07:05");
+});

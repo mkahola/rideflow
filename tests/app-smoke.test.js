@@ -368,6 +368,7 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   assert.match(els["#navDistance"].textContent, /^1\.3 km to next turn$/);
   assert.equal(els["#navBanner"].hidden, true, "turn box: turn 1.3 km away");
   assert.match(els["#distLeft"].textContent, /^\d+\.\d$/, "km to the finish");
+  assert.match(els["#distEta"].textContent, /^ETA \d\d:\d\d$/, "arrival time");
   assert.match(els["#navigateBtn"].innerHTML, /Stop navigation/);
   fix(24.02); // ~278 m before the turn
   assert.equal(els["#navBanner"].hidden, false, "turn box within 500 m");

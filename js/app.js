@@ -30,6 +30,8 @@ import {
   placeCamerasOnRoute,
   cameraAlerts,
   idleCameraAlerts,
+  etaDate,
+  formatClock,
   speedQueryChunks,
   stepIcon,
   turnInstruction,
@@ -94,6 +96,7 @@ let stops = [
   onRouteFixes = 0,
   offRouteActive = false,
   navProgrammaticZoom = null,
+  routeDurationSec = 0, // travel time of the whole route, for the ETA
   wakeLockSentinel = null,
   wakeLockPending = false,
   navStarting = false,
@@ -1226,6 +1229,7 @@ function applyRoute(data, { fit = true } = {}) {
     map.fitBounds(routeCoreLayer.getBounds().pad(0.18), { animate: false });
   const dist = prop.summary.distance,
     time = prop.summary.duration;
+  routeDurationSec = time;
   $("#distance").textContent =
     dist >= 100 ? `${Math.round(dist)} km` : `${dist.toFixed(1)} km`;
   $("#duration").textContent = formatTime(time);
@@ -2009,12 +2013,20 @@ function renderCameraIcons() {
   ).addTo(map);
 }
 // Distance to the finish in km, in the box next to the speed (navigation only).
-function showDistanceLeft(meters) {
-  const el = $("#distLeft");
+// and the estimated time of arrival under it.
+function showDistanceLeft(meters, totalMeters = 0) {
+  const el = $("#distLeft"),
+    eta = $("#distEta");
   if (!el) return;
-  if (!Number.isFinite(meters)) return void (el.textContent = "—");
+  if (!Number.isFinite(meters)) {
+    el.textContent = "—";
+    if (eta) eta.textContent = "ETA —";
+    return;
+  }
   const km = Math.max(0, meters) / 1000;
   el.textContent = km >= 100 ? String(Math.round(km)) : km.toFixed(1);
+  const at = etaDate(new Date(), meters, totalMeters, routeDurationSec);
+  if (eta) eta.textContent = at ? `ETA ${formatClock(at)}` : "ETA —";
 }
 function hideCameraBox() {
   const box = $("#cameraBox");
@@ -2499,7 +2511,7 @@ function onNavPosition(pos) {
   );
   updateCameraWarnings(offRouteActive ? null : along);
   const routeLength = routeCumulative[routeCumulative.length - 1] || 0;
-  showDistanceLeft(arrived ? 0 : routeLength - along);
+  showDistanceLeft(arrived ? 0 : routeLength - along, routeLength);
   if (arrived || (!offRouteActive && routeLength - along <= ARRIVAL_M)) {
     if (!arrived) {
       arrived = true;
