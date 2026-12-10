@@ -966,3 +966,43 @@ ${trk}
 </gpx>
 `;
 }
+
+// ---- Fuel stations ----------------------------------------------------------
+// Overpass QL for the fuel stations (node, way or relation) in a bounding box
+// that sell octane 95, octane 98 and diesel.
+export function overpassFuelQuery({ south, west, north, east }) {
+  const b = [south, west, north, east].map((v) => +v.toFixed(5)).join(",");
+  return `[out:json][timeout:25];nwr["amenity"="fuel"]["fuel:octane_95"="yes"]["fuel:octane_98"="yes"]["fuel:diesel"="yes"](${b});out center tags 600;`;
+}
+
+// Which logo a station gets, from its name, brand and operator tags.
+export function fuelBrand(tags = {}) {
+  const text = `${tags.name ?? ""} ${tags.brand ?? ""} ${tags.operator ?? ""}`
+    .toLowerCase()
+    .replace(/[._-]/g, " ");
+  if (/(^|[^a-z0-9])seo([^a-z0-9]|$)/.test(text)) return "seo";
+  if (/(^|[^a-z0-9])neste([^a-z0-9]|$)/.test(text)) return "neste";
+  if (/(^|[^a-z0-9])st ?1([^a-z0-9]|$)/.test(text)) return "st1";
+  if (/(^|[^a-z0-9])abc([^a-z0-9]|$)/.test(text)) return "abc";
+  if (/(^|[^a-z0-9])teboil([^a-z0-9]|$)/.test(text)) return "teboil";
+  return "other";
+}
+
+// Overpass JSON -> [{ id, lat, lon, name, brand }]
+export function fuelFromOverpass(data) {
+  const out = [];
+  for (const e of data?.elements || []) {
+    const lat = e.lat ?? e.center?.lat,
+      lon = e.lon ?? e.center?.lon;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const tags = e.tags || {};
+    out.push({
+      id: `${e.type}/${e.id}`,
+      lat,
+      lon,
+      name: String(tags.name || tags.brand || tags.operator || "").slice(0, 60),
+      brand: fuelBrand(tags),
+    });
+  }
+  return out;
+}

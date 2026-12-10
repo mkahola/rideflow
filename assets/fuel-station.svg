@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   xmlns:dc="http://purl.org/dc/elements/1.1/"
+   xmlns:cc="http://creativecommons.org/ns#"
+   xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+   xmlns:svg="http://www.w3.org/2000/svg"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   width="450mm"
+   height="450mm"
+   viewBox="0 0 450 450"
+   version="1.1"
+   id="svg30"
+   inkscape:version="0.92.4 (5da689c313, 2019-01-14)"
+   sodipodi:docname="Finland_road_sign_715.svg">
+  <defs
+     id="defs24" />
+  <sodipodi:namedview
+     id="base"
+     pagecolor="#ffffff"
+     bordercolor="#666666"
+     borderopacity="1.0"
+     inkscape:pageopacity="0.0"
+     inkscape:pageshadow="2"
+     inkscape:zoom="0.17751437"
+     inkscape:cx="1453.0851"
+     inkscape:cy="520.40448"
+     inkscape:document-units="mm"
+     inkscape:current-layer="layer1"
+     showgrid="false"
+     fit-margin-top="0"
+     fit-margin-left="0"
+     fit-margin-right="0"
+     fit-margin-bottom="0"
+     inkscape:window-width="1920"
+     inkscape:window-height="1057"
+     inkscape:window-x="-8"
+     inkscape:window-y="-8"
+     inkscape:window-maximized="1"
+     inkscape:snap-global="true" />
+  <metadata
+     id="metadata27">
+    <rdf:RDF>
+      <cc:Work
+         rdf:about="">
+        <dc:format>image/svg+xml</dc:format>
+        <dc:type
+           rdf:resource="http://purl.org/dc/dcmitype/StillImage" />
+        <dc:title></dc:title>
+      </cc:Work>
+    </rdf:RDF>
+  </metadata>
+  <g
+     inkscape:label="Layer 1"
+     inkscape:groupmode="layer"
+     id="layer1"
+     transform="translate(-215,288)">
+    <rect
+       style="opacity:1;vector-effect:none;fill:#ffffff;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:1.32222927;stroke-linecap:square;stroke-linejoin:round;stroke-miterlimit:10;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1"
+       id="rect892"
+       width="450"
+       height="450"
+       x="215"
+       y="-288" />
+    <path
+       style="opacity:1;vector-effect:none;fill:#000000;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:1.84824955;stroke-linecap:square;stroke-linejoin:round;stroke-miterlimit:10;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1"
+       d="M 318.68426,-258.00001 245.52128,15.047937 c -1.67363,6.24631 -2.52128,12.68513 -2.52129,19.15176 -7e-5,40.86919 33.13096,74.000233 74.00013,74.000153 40.86897,-1.8e-4 73.99968,-33.131183 73.99962,-74.000153 l -10e-6,-148.199717 h 22.00021 l -10e-6,245.99999 179.9999,-3e-5 -3e-5,-304.99998 c 3e-5,-19.944 -16.05584,-35.99987 -35.99984,-35.99987 v -13.00024 c 0,-19.94399 -16.0564,-35.99987 -36.0004,-35.99986 z m 130.31554,35.99986 v 13.00024 c -19.944,0 -35.99987,16.05587 -35.99986,35.99987 l -10e-6,0.99994 h -31.00016 l -26.9999,26.9999 -10e-6,179.199897 c 1.6e-4,20.98683 -17.01292,38.00018 -37.99973,38.00028 -20.98686,1.4e-4 -38.00014,-17.01347 -38.00027,-38.00028 1.2e-4,-3.32068 0.4355,-6.62702 1.29501,-9.83451 L 346.3079,-221.99963 Z"
+       id="rect858"
+       inkscape:connector-curvature="0"
+       sodipodi:nodetypes="ccsccccccscsscccsccccscccc" />
+    <rect
+       style="opacity:1;vector-effect:none;fill:#ffffff;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:1.0018245;stroke-linecap:square;stroke-linejoin:round;stroke-miterlimit:10;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1"
+       id="rect939"
+       width="98.800003"
+       height="62.799999"
+       x="453.59982"
+       y="-172.2001" />
+  </g>
+</svg>

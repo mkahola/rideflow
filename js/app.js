@@ -25,6 +25,8 @@ import {
   inFinland,
   limitNearPoint,
   overpassCameraQuery,
+  overpassFuelQuery,
+  fuelFromOverpass,
   parseMaxspeed,
   camerasFromOverpass,
   placeCamerasOnRoute,
@@ -2032,6 +2034,122 @@ function renderCameraIcons() {
     ),
   ).addTo(map);
 }
+// ---- Fuel stations ----------------------------------------------------------
+// Fetched from Overpass for the area on screen (plus a margin) and drawn with
+// the brand's logo; every other station gets the generic fuel station sign.
+const FUEL_MIN_ZOOM = 11,
+  FUEL_MAX_SHOWN = 150,
+  FUEL_LOGOS = {
+    seo: "./assets/fuel-seo.jpg",
+    neste: "./assets/fuel-neste.png",
+    st1: "./assets/fuel-st1.png",
+    abc: "./assets/fuel-abc.svg",
+    teboil: "./assets/fuel-teboil.png",
+    other: "./assets/fuel-station.svg",
+  },
+  FUEL_BRAND_NAMES = { seo: "SEO", neste: "Neste", st1: "ST1", abc: "ABC", teboil: "Teboil" };
+const fuelStations = new Map();
+let fuelLayer = null,
+  fuelKey = "",
+  fuelFetched = null,
+  fuelBusy = false,
+  fuelFailedAt = 0;
+function fuelTitle(f) {
+  const brand = FUEL_BRAND_NAMES[f.brand];
+  return f.name || (brand ? `${brand} fuel station` : "Fuel station");
+}
+function fuelHtml(f) {
+  return `<img src="${FUEL_LOGOS[f.brand] || FUEL_LOGOS.other}" width="34" height="34" alt="" draggable="false">`;
+}
+function renderFuelStations() {
+  const b = map.getBounds().pad(0.2),
+    list = [];
+  for (const f of fuelStations.values())
+    if (b.contains([f.lat, f.lon])) list.push(f);
+  const shown = list.slice(0, FUEL_MAX_SHOWN),
+    key = shown.map((f) => f.id).join();
+  if (key === fuelKey) return;
+  fuelKey = key;
+  if (fuelLayer) {
+    map.removeLayer(fuelLayer);
+    fuelLayer = null;
+  }
+  view3d.setStations(
+    shown.map((f) => ({
+      lat: f.lat,
+      lon: f.lon,
+      title: fuelTitle(f),
+      html: fuelHtml(f),
+    })),
+  );
+  if (!shown.length) return;
+  fuelLayer = L.layerGroup(
+    shown.map((f) =>
+      L.marker([f.lat, f.lon], {
+        icon: L.divIcon({
+          className: "fuel-pin",
+          html: fuelHtml(f),
+          iconSize: [34, 34],
+          iconAnchor: [17, 17],
+        }),
+        zIndexOffset: 200,
+        keyboard: false,
+      }).bindTooltip(fuelTitle(f)),
+    ),
+  ).addTo(map);
+}
+async function fetchFuelStations(bounds) {
+  const body = `data=${encodeURIComponent(
+    overpassFuelQuery({
+      south: bounds.getSouth(),
+      west: bounds.getWest(),
+      north: bounds.getNorth(),
+      east: bounds.getEast(),
+    }),
+  )}`;
+  for (const endpoint of OVERPASS_DIRECT) {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body,
+      });
+      if (!res.ok) continue;
+      const data = JSON.parse(await res.text());
+      if (data.remark && !(data.elements || []).length) continue;
+      return fuelFromOverpass(data);
+    } catch {}
+  }
+  throw Error("Fuel stations unavailable");
+}
+async function updateFuelStations() {
+  if (map.getZoom() < FUEL_MIN_ZOOM) {
+    fuelKey = "";
+    if (fuelLayer) map.removeLayer(fuelLayer);
+    fuelLayer = null;
+    view3d.setStations([]);
+    return;
+  }
+  renderFuelStations();
+  const view = map.getBounds();
+  if (fuelBusy || Date.now() - fuelFailedAt < IDLE_LIMIT_RETRY_MS) return;
+  if (fuelFetched?.contains(view)) return;
+  fuelBusy = true;
+  const want = view.pad(0.5);
+  try {
+    for (const f of await fetchFuelStations(want)) fuelStations.set(f.id, f);
+    fuelFetched = want;
+    fuelFailedAt = 0;
+    renderFuelStations();
+  } catch {
+    fuelFailedAt = Date.now();
+  } finally {
+    fuelBusy = false;
+  }
+}
+map.on("moveend zoomend", updateFuelStations);
+setTimeout(updateFuelStations, 800);
+
 // Distance to the finish in km, in the box next to the speed (navigation only).
 // and the estimated time of arrival under it.
 function showDistanceLeft(meters, totalMeters = 0) {

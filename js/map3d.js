@@ -139,6 +139,8 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     cams = [],
     stopMarkers = [],
     camMarkers = [],
+    stations = [],
+    stationMarkers = [],
     riderMarker = null,
     popup = null,
     dragEnabled = true,
@@ -182,9 +184,11 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     popup = null;
     stopMarkers.forEach((m) => m.remove());
     camMarkers.forEach((m) => m.remove());
+    stationMarkers.forEach((m) => m.remove());
     riderMarker?.remove();
     stopMarkers = [];
     camMarkers = [];
+    stationMarkers = [];
     riderMarker = null;
   }
 
@@ -244,6 +248,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       onReady = onFail = null;
       renderStops();
       renderCameras();
+      renderStations();
       resolve?.(true);
     }
   }
@@ -470,6 +475,28 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       });
   }
 
+  function renderStations() {
+    stationMarkers.forEach((m) => m.remove());
+    stationMarkers = [];
+    if (!ml || !ready) return;
+    for (const c of stations) {
+      const el = document.createElement("div");
+      el.className = "fuel-pin cam3d";
+      el.title = c.title || "Fuel station";
+      el.innerHTML = c.html || "";
+      el.addEventListener("click", (ev) => ev.stopPropagation());
+      stationMarkers.push(
+        new gl.Marker({
+          element: el,
+          pitchAlignment: "viewport",
+          rotationAlignment: "viewport",
+        })
+          .setLngLat([c.lon, c.lat])
+          .addTo(ml),
+      );
+    }
+  }
+
   function renderCameras() {
     camMarkers.forEach((m) => m.remove());
     camMarkers = [];
@@ -553,6 +580,11 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     setCameras(list) {
       cams = list || [];
       renderCameras();
+    },
+    // Fuel stations: [{ lat, lon, title, html }]
+    setStations(list) {
+      stations = list || [];
+      renderStations();
     },
   };
 }

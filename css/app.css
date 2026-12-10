@@ -1276,6 +1276,22 @@ body.heading-up .leaflet-control-container {
   }
 }
 
+/* Fuel stations: brand logo on a white tile */
+.fuel-pin {
+  background: none;
+  border: 0;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.45));
+}
+.fuel-pin img {
+  display: block;
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 7px;
+  border: 1px solid rgba(0, 0, 0, 0.3);
+}
+
 /* Speed camera: icon on the map and the warning box while approaching one */
 .camera-pin img {
   display: block;

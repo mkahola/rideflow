@@ -29,6 +29,9 @@ import {
   speechLocale,
   stepIcon,
   turnInstruction,
+  overpassFuelQuery,
+  fuelBrand,
+  fuelFromOverpass,
 } from "../js/nav-core.js";
 
 const near = (a, b, tol) =>
@@ -846,4 +849,35 @@ test("etaDate / formatClock: travel time scaled by the distance still to go", as
   assert.equal(etaDate(now, 5000, 0, 7200), null, "no route length");
   assert.equal(etaDate(now, 5000, 100000, 0), null, "no travel time");
   assert.equal(formatClock(new Date(2026, 0, 1, 7, 5)), "07:05");
+});
+
+test("fuel stations: query, brand logos, Overpass parsing", () => {
+  const q = overpassFuelQuery({ south: 60, west: 24, north: 60.5, east: 25 });
+  assert.match(q, /\(60,24,60.5,25\)/);
+  for (const tag of ["octane_95", "octane_98", "diesel"])
+    assert.ok(q.includes(`["fuel:${tag}"="yes"]`));
+  assert.equal(fuelBrand({ name: "SEO Vantaa" }), "seo");
+  assert.equal(fuelBrand({ brand: "Neste" }), "neste");
+  assert.equal(fuelBrand({ name: "Neste Express" }), "neste");
+  assert.equal(fuelBrand({ operator: "St1 Finland Oy" }), "st1");
+  assert.equal(fuelBrand({ name: "St.1" }), "st1");
+  assert.equal(fuelBrand({ name: "ABC Lahti" }), "abc");
+  assert.equal(fuelBrand({ name: "Teboil" }), "teboil");
+  assert.equal(fuelBrand({ brand: "Shell" }), "other");
+  assert.equal(fuelBrand({ name: "Abcdef" }), "other");
+  assert.equal(fuelBrand({}), "other");
+  const list = fuelFromOverpass({
+    elements: [
+      { type: "node", id: 1, lat: 60.1, lon: 24.9, tags: { brand: "ABC" } },
+      { type: "way", id: 2, center: { lat: 61, lon: 25 }, tags: { name: "X" } },
+      { type: "way", id: 3, tags: {} },
+    ],
+  });
+  assert.deepEqual(
+    list.map((f) => [f.id, f.brand, f.lat]),
+    [
+      ["node/1", "abc", 60.1],
+      ["way/2", "other", 61],
+    ],
+  );
 });

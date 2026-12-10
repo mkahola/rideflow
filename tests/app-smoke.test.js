@@ -182,7 +182,17 @@ const mapObj = new Proxy(
     getSize: () => ({ x: 400, y: 800 }),
     getCenter: () => ({ lat: 60, lng: 24 }),
     distance: () => 0,
-    getBounds: () => ({}),
+    getBounds: () => {
+      const b = {
+        pad: () => b,
+        contains: () => false,
+        getSouth: () => 60,
+        getWest: () => 24,
+        getNorth: () => 61,
+        getEast: () => 25,
+      };
+      return b;
+    },
   },
   { get: (t, p) => (p in t ? t[p] : () => mapObj) },
 );
