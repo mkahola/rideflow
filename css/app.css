@@ -609,7 +609,7 @@ body {
   padding: 4px;
   border: 1px solid #d5d9d4;
   border-radius: 50%;
-  background: #fff;
+  background: var(--green); /*#fff;*/
   box-shadow: var(--shadow);
   cursor: pointer;
   touch-action: manipulation;
