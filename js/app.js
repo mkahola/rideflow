@@ -52,6 +52,7 @@ const NAV_START_LABEL = '<span style="font-size:15px">➤</span>Navigate',
   NAV_STOP_LABEL = '<span style="font-size:15px">■</span>Stop navigation';
 // The Navigate button doubles as the stop button while a ride is on.
 function syncNavButton() {
+  lockRotation(navActive || navStarting);
   $("#navigateBtn").innerHTML =
     navActive || navStarting ? NAV_STOP_LABEL : NAV_START_LABEL;
 }
@@ -151,6 +152,10 @@ function updateCompass() {
   compassButton.title = Math.abs(bearing) < 1 ? "Map points north" : "Reset map to north";
 }
 map.on("rotate", updateCompass);
+// Hand rotation is for idle map viewing only; navigation owns the bearing.
+function lockRotation(locked) {
+  map.options.touchRotate = !locked;
+}
 compassButton.addEventListener("click", () => {
   if (navActive || navStarting) return;
   map.setBearing?.(0);
@@ -1844,6 +1849,7 @@ function startNavigationMode() {
     return notify("Location is not available in this browser.");
   navStarting = false;
   navActive = true;
+  lockRotation(true);
   stopLiveLocation();
   stopIdleFollow();
   document.body.classList.add("navigation-active");
@@ -2743,6 +2749,7 @@ async function rerouteFrom(lat, lon) {
 function stopNavigation(showToast = true, keepFullscreen = false) {
   const finishedRide = arrived;
   navActive = false;
+  lockRotation(false);
   hideCameraBox();
   navStarting = false;
   arrived = false;
@@ -2791,7 +2798,7 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   startLiveLocation();
   if (showToast) notify(navPrompt("navEnded", promptLang));
 }
-// A ride is over (finish reached or the rider pressed End):
+// A ride is over (finish reached or the rider stopped navigation):
 // no track and no waypoints are left, and the map returns to the rider.
 function endRide(showToast = true) {
   stopNavigation(showToast);

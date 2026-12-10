@@ -340,7 +340,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       const el = ml.getContainer?.() ?? host;
       const c = ml.unproject([el.clientWidth / 2, el.clientHeight / 2]);
       map.setView([c.lat, c.lng], zoom, { animate: false });
-      map.setBearing?.(-ml.getBearing());
+      if (hooks.mode() !== "nav") map.setBearing?.(-ml.getBearing());
     } else map.setZoom(zoom, { animate: false });
   }
 
