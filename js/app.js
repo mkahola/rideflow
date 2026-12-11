@@ -1196,6 +1196,11 @@ $("#gpxExportBtn").onclick = () => {
   $("#gpxName").focus();
   $("#gpxName").select?.();
 };
+$("#privacyBtn").onclick = () => {
+  const dialog = $("#privacyDialog");
+  dialog.showModal?.();
+  dialog.querySelector(".privacybody")?.scrollTo?.(0, 0);
+};
 $("#gpxCancel").onclick = () => $("#gpxDialog").close?.();
 $("#gpxForm").onsubmit = (e) => {
   e.preventDefault();

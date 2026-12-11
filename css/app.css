@@ -56,6 +56,9 @@ body {
 }
 .brandmark {
   overflow: hidden;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
 }
 .brandmark img {
   width: 100%;
@@ -1576,4 +1579,60 @@ body.navigation-active .mutebtn {
 .installbtns .installgo {
   color: #0d1726;
   background: #c8f542;
+}
+
+/* Privacy notice (tap the logo in the menu) */
+.privacydialog {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 18px;
+  width: min(420px, 92vw);
+  max-height: 86vh;
+  box-shadow: var(--shadow);
+}
+.privacydialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.privacydialog::backdrop {
+  background: #0007;
+}
+.privacydialog h2 {
+  margin: 0;
+  font: 800 18px "DM Sans";
+}
+.privacydate {
+  margin: 3px 0 10px;
+  font: 500 10px "DM Mono";
+  letter-spacing: 1.2px;
+  color: var(--muted);
+}
+.privacybody {
+  overflow-y: auto;
+  font: 400 13px/1.5 "DM Sans";
+  padding-right: 4px;
+}
+.privacybody h3 {
+  margin: 14px 0 4px;
+  font: 700 13px "DM Sans";
+}
+.privacybody p,
+.privacybody ul {
+  margin: 0 0 8px;
+}
+.privacybody ul {
+  padding-left: 18px;
+}
+.privacybody a {
+  color: var(--green);
+  font-weight: 600;
+  word-break: break-all;
+}
+.privacydialog form {
+  margin-top: 12px;
+}
+.privacydialog .btn {
+  width: 100%;
 }
