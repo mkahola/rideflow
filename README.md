@@ -1,4 +1,4 @@
-# RIDEFLOW
+# Kafferacer (RIDEFLOW)
 
 Browser-based motorcycle route planning and turn-by-turn navigation. A static
 PWA: no build step, no framework.

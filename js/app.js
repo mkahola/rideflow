@@ -48,6 +48,7 @@ import {
   readSavedRoute,
   writeSavedRoute,
 } from "./offline.js";
+import { initInstallPrompt } from "./install.js";
 import { ATTRIBUTION as MAP3D_ATTRIBUTION, createView3D } from "./map3d.js";
 const $ = (s) => document.querySelector(s);
 const NAV_START_LABEL = '<span style="font-size:15px">➤</span>Navigate',
@@ -1160,7 +1161,7 @@ function downloadGPX(fileName) {
 $("#gpxExportBtn").onclick = () => {
   if (!routeData) return notify("Plan a route first.");
   const dialog = $("#gpxDialog");
-  $("#gpxName").value = "kaffe-racer-route.gpx";
+  $("#gpxName").value = "kafferacer-route.gpx";
   dialog.showModal?.();
   $("#gpxName").focus();
   $("#gpxName").select?.();
@@ -3003,6 +3004,7 @@ function togglePlanner() {
 }
 $("#menuBtn").onclick = togglePlanner;
 draw();
+initInstallPrompt();
 if ("serviceWorker" in navigator && location.protocol.startsWith("http"))
   navigator.serviceWorker
     .register("./sw.js", { updateViaCache: "none" })

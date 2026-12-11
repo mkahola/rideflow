@@ -1,11 +1,14 @@
 {
   "id": "./rideflow.html",
-  "name": "RIDEFLOW — Motorcycle Navigation",
-  "short_name": "RIDEFLOW",
+  "name": "Kafferacer — Motorcycle Navigation",
+  "short_name": "Kafferacer",
   "description": "Motorcycle route planning and turn-by-turn navigation.",
   "start_url": "./rideflow.html",
   "scope": "./",
   "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "categories": ["navigation", "travel"],
   "background_color": "#0D1726",
   "theme_color": "#0D1726",
   "icons": [

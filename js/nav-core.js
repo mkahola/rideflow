@@ -930,7 +930,7 @@ const xmlEsc = (s) =>
   );
 // File name for a GPX download: whatever the rider typed, always ending .gpx
 // and without characters file systems dislike.
-export function gpxFileName(input, fallback = "kaffe-racer-route") {
+export function gpxFileName(input, fallback = "kafferacer-route") {
   let name = String(input ?? "")
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
     .trim()
@@ -951,7 +951,7 @@ export function buildGPX({ name, stops = [], coords = [], time = new Date() }) {
     .map((c) => "      " + pt("trkpt", { lat: c[1], lon: c[0] }))
     .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="Kaffe Racer" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="Kafferacer" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata><name>${xmlEsc(name)}</name><time>${time.toISOString()}</time></metadata>
   <rte>
     <name>${xmlEsc(name)}</name>

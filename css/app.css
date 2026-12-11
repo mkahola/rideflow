@@ -1524,3 +1524,56 @@ body.navigation-active .mutebtn {
   color: #111;
   font-weight: 800;
 }
+
+/* Install prompt (Android: install dialog, iPhone: Add to Home Screen hint) */
+.installbanner {
+  position: fixed;
+  z-index: 2000;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  max-width: 460px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 16px;
+  color: #fff;
+  background: #0d1726;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+}
+.installbanner img {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  flex: none;
+}
+.installtext {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.installtext b {
+  display: block;
+  font-size: 15px;
+}
+.installbtns {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.installbtns button {
+  border: 0;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: transparent;
+}
+.installbtns .installgo {
+  color: #0d1726;
+  background: #c8f542;
+}

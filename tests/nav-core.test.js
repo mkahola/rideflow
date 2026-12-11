@@ -737,7 +737,7 @@ test("gpxFileName: always ends in .gpx, strips unsafe characters", async () => {
   assert.equal(gpxFileName("Sunday ride"), "Sunday ride.gpx");
   assert.equal(gpxFileName("trip.GPX"), "trip.gpx");
   assert.equal(gpxFileName("a/b:c*?.gpx"), "abc.gpx");
-  assert.equal(gpxFileName("   "), "kaffe-racer-route.gpx");
+  assert.equal(gpxFileName("   "), "kafferacer-route.gpx");
   assert.equal(
     gpxFileName("x.gpx.gpx"),
     "x.gpx.gpx".replace(/\.gpx\.gpx$/, ".gpx.gpx"),
