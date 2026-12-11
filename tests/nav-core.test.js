@@ -238,7 +238,7 @@ test("Finnish localization: turnInstruction, bandPhrase, speechLocale, and promp
 
   assert.equal(
     turnInstruction(
-      { instruction: "Suntaa pohjoiseen", name: "Mannerheimintie" },
+      { instruction: "Suuntaa pohjoiseen", name: "Mannerheimintie" },
       "fi",
     ),
     "Suuntaa pohjoiseen tielle Mannerheimintie",

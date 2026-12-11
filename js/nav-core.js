@@ -107,8 +107,8 @@ export function turnInstruction(step, lang = "en") {
   const road = (step.name || "").trim();
   const instruction = fi
     ? raw
-        .replace(/\bSuntaa\b/g, "Suuntaa")
-        .replace(/\bsuntaa\b/g, "suuntaa")
+        .replace(/\bSuuntaa\b/g, "Suuntaa")
+        .replace(/\bsuuntaa\b/g, "suuntaa")
         .replace(/\bvasemalle\b/g, "vasemmalle")
         .replace(/\bluoteseen\b/g, "luoteeseen")
         .replace(/\blounaseen\b/g, "lounaaseen")
