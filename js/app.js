@@ -137,7 +137,32 @@ const TURN_BANNER_M = 500; // the turn instruction box shows this close to a tur
 // Zoom change while approaching a turn: 0 = keep the zoom steady,
 // -1 = zoom out one level, +1 = zoom in one level.
 const TURN_ZOOM_DELTA = 1; // zoom in this many levels near a turn (capped at 19)
-const IDLE_ZOOM = 16; // zoom when not navigating
+const IDLE_ZOOM = 16; // default zoom when not navigating
+// The zoom the rider chose is remembered per map: "idle" when standing or
+// viewing, "nav" while navigating or moving in idle mode.
+const ZOOM_KEY = "kafferacer-zoom";
+let zoomMemory = {};
+try {
+  zoomMemory = JSON.parse(localStorage.getItem(ZOOM_KEY) || "{}") || {};
+} catch {}
+const rememberedZoom = (kind) => {
+  const z = Number(zoomMemory[baseMap]?.[kind]);
+  return Number.isFinite(z) && z >= 1 && z <= 19 ? z : null;
+};
+function rememberZoom(kind, zoom) {
+  if (!Number.isFinite(zoom)) return;
+  zoomMemory[baseMap] = {
+    ...zoomMemory[baseMap],
+    [kind]: Math.min(19, Math.max(1, Math.round(zoom * 100) / 100)),
+  };
+  try {
+    localStorage.setItem(ZOOM_KEY, JSON.stringify(zoomMemory));
+  } catch {}
+}
+// A zoom counts as the rider's own only right after they touched the map or
+// its buttons; fitting a route or following the rider is not remembered.
+let mapTouchedAt = 0;
+const idleZoom = () => rememberedZoom("idle") ?? IDLE_ZOOM;
 const RIDER_SCREEN_Y = 0.75; // rider triangle sits 1/4 above the bottom edge
 // While navigating, anything that would rebuild the route (and therefore end
 // navigation) is blocked, so a stray tap on a bumpy road can't cancel guidance.
@@ -157,7 +182,8 @@ const compassButton = $("#compassBtn"),
 function updateCompass() {
   const bearing = map.getBearing?.() ?? 0;
   compassNeedle.style.transform = `rotate(${bearing}deg)`;
-  compassButton.title = Math.abs(bearing) < 1 ? "Map points north" : "Reset map to north";
+  compassButton.title =
+    Math.abs(bearing) < 1 ? "Map points north" : "Reset map to north";
 }
 map.on("rotate", updateCompass);
 // Hand rotation is for idle map viewing only; navigation owns the bearing.
@@ -171,7 +197,25 @@ compassButton.addEventListener("click", () => {
   updateCompass();
 });
 L.control.zoom({ position: "bottomright" }).addTo(map);
+for (const type of [
+  "pointerdown",
+  "pointerup",
+  "touchstart",
+  "touchend",
+  "wheel",
+  "dblclick",
+  "keydown",
+])
+  map.getContainer().addEventListener(type, () => (mapTouchedAt = Date.now()), {
+    passive: true,
+  });
 map.on("zoomend", () => {
+  const byRider = Date.now() - mapTouchedAt < 800;
+  if (!navActive && byRider && !navCameraUpdating)
+    rememberZoom(
+      document.body.classList.contains("heading-up") ? "nav" : "idle",
+      map.getZoom(),
+    );
   if (!navActive || navCameraUpdating) return;
   const zoom = map.getZoom();
   if (
@@ -183,6 +227,7 @@ map.on("zoomend", () => {
   }
   navBaseZoom = zoom;
   navZoomedStep = -1;
+  if (byRider) rememberZoom("nav", zoom);
 });
 const ORS_PROXY = "https://ors-proxy.mika-kahola.workers.dev";
 // Two base maps. Street: OpenStreetMap. Topographic: the National Land Survey
@@ -294,7 +339,7 @@ function setBaseMap(name, { remember = true } = {}) {
       localStorage.setItem(MAP_KEY, name);
     } catch {}
 }
-const navMinZoom = () => BASE_MAPS[baseMap].navMinZoom;
+const navMinZoom = () => rememberedZoom("nav") ?? BASE_MAPS[baseMap].navMinZoom;
 setBaseMap(baseMap, { remember: false });
 // While navigating the map element is larger than the screen (see css/app.css)
 // so rotating it never exposes blank corners. The part the rider can see is the
@@ -306,6 +351,27 @@ function visibleMapSize() {
     y = wrap?.clientHeight;
   return x && y ? { x, y } : map.getSize();
 }
+// The app is exactly as tall as the screen the rider can see. 100dvh is wrong
+// on some phones (browser bars, fullscreen changes) and pushes the zoom
+// buttons and the map credits below the visible edge.
+function syncAppHeight() {
+  const h = Math.round(window.visualViewport?.height || window.innerHeight);
+  if (h > 0) document.documentElement.style.setProperty("--app-h", h + "px");
+}
+syncAppHeight();
+window.addEventListener("resize", syncAppHeight, { passive: true });
+window.visualViewport?.addEventListener("resize", syncAppHeight, {
+  passive: true,
+});
+window.addEventListener("pageshow", syncAppHeight, { passive: true });
+document.addEventListener("fullscreenchange", () =>
+  [0, 300, 900].forEach((ms) => setTimeout(syncAppHeight, ms)),
+);
+window.addEventListener(
+  "orientationchange",
+  () => [100, 400, 900].forEach((ms) => setTimeout(syncAppHeight, ms)),
+  { passive: true },
+);
 function syncMapViewportVars() {
   const el = $("#map");
   const v = visibleMapSize();
@@ -1178,14 +1244,15 @@ function parseGPX(txt, fileName = "") {
         bestD = 60;
       for (const p of pts) {
         const d = haversine([w.lon, w.lat], [p.lon, p.lat]);
-        if (d < bestD) (bestD = d), (best = p);
+        if (d < bestD) ((bestD = d), (best = p));
       }
       if (best && !best.name) best.name = w.name;
     }
   if (pts.length < 2)
     throw Error("GPX needs at least two track or route points.");
   const title =
-    xml.querySelector("trk > name, rte > name, metadata > name")
+    xml
+      .querySelector("trk > name, rte > name, metadata > name")
       ?.textContent?.trim() ||
     fileName.replace(/\.gpx$/i, "") ||
     "GPX track";
@@ -1217,10 +1284,9 @@ function parseGPX(txt, fileName = "") {
   ];
   draw(false);
   // Show the whole track right away.
-  map.fitBounds(
-    L.latLngBounds(sampled.map((p) => [p.lat, p.lon])).pad(0.18),
-    { animate: false },
-  );
+  map.fitBounds(L.latLngBounds(sampled.map((p) => [p.lat, p.lon])).pad(0.18), {
+    animate: false,
+  });
   scheduleRouteBuild({ fit: false });
   $("#mapstatus").textContent = "· GPX LOADED";
   notify(
@@ -1978,7 +2044,9 @@ function startNavigationMode() {
   if (!cameras) loadCameras();
   cameraFired = new Map();
   requestScreenWakeLock();
-  navBaseZoom = Math.min(Math.max(map.getZoom(), navMinZoom()), 19);
+  navBaseZoom =
+    rememberedZoom("nav") ??
+    Math.min(Math.max(map.getZoom(), navMinZoom()), 19);
   navProgrammaticZoom = null;
   window.lastFix = null;
   window.lastMapHeading = null;
@@ -2166,7 +2234,13 @@ const FUEL_MIN_ZOOM = 11,
     teboil: "./assets/fuel-teboil.png",
     other: "./assets/fuel-station.svg",
   },
-  FUEL_BRAND_NAMES = { seo: "SEO", neste: "Neste", st1: "ST1", abc: "ABC", teboil: "Teboil" };
+  FUEL_BRAND_NAMES = {
+    seo: "SEO",
+    neste: "Neste",
+    st1: "ST1",
+    abc: "ABC",
+    teboil: "Teboil",
+  };
 const fuelStations = new Map();
 let fuelLayer = null,
   fuelKey = "",
@@ -2527,7 +2601,7 @@ function navCameraTarget(lat, lon, heading, zoom) {
 }
 // Centre the map on the rider so the arrow sits at the same place on the
 // screen as while navigating (RIDER_SCREEN_Y from the top), at the idle zoom.
-function centreOnRider(lat, lon, zoom = IDLE_ZOOM) {
+function centreOnRider(lat, lon, zoom = idleZoom()) {
   const up = -(map.getBearing?.() ?? 0); // world direction of "up" on screen
   map.setView(navCameraTarget(lat, lon, up, zoom), zoom, { animate: false });
 }

@@ -66,6 +66,8 @@ function buildBanner(text, actionLabel, onAction) {
   buttons.append(no);
   el.append(img, msg, buttons);
   document.body.append(el);
+  // It must not keep covering the zoom buttons and map credits at the bottom.
+  setTimeout(() => el.isConnected && close(), 12000);
   return el;
 }
 

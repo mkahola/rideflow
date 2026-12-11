@@ -23,7 +23,7 @@ body {
     color 0.3s;
 }
 .app {
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   min-height: 600px;
   display: grid;
   grid-template-columns: 390px 1fr;
@@ -628,7 +628,7 @@ body {
   transition: transform 90ms linear;
 }
 .compassbtn:hover {
-  filter: brightness(.96);
+  filter: brightness(0.96);
 }
 .compassbtn:focus-visible {
   outline: 3px solid #4986dd;
@@ -829,7 +829,7 @@ body.navigation-active .mapbottom {
   .app {
     display: block;
     position: relative;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     min-height: 0;
   }
   .mapwrap {
@@ -918,7 +918,7 @@ body.navigation-active .mapbottom {
   left: 16px;
   bottom: auto;
   width: min(390px, calc(100vw - 32px));
-  max-height: calc(100dvh - 84px);
+  max-height: calc(var(--app-h, 100dvh) - 84px);
   border-radius: 16px;
   padding: 20px;
   box-shadow: 0 16px 50px #10161035;
@@ -1025,7 +1025,7 @@ body.navigation-active .maplabel {
   .app {
     display: block;
     position: relative;
-    height: 100dvh;
+    height: var(--app-h, 100dvh);
     min-height: 0;
   }
   .mapwrap {
@@ -1041,7 +1041,7 @@ body.navigation-active .maplabel {
     bottom: auto;
     width: min(390px, calc(100vw - 24px));
     height: auto;
-    max-height: calc(100dvh - 78px);
+    max-height: calc(var(--app-h, 100dvh) - 78px);
     border-radius: 16px;
     padding: 17px 16px calc(17px + env(safe-area-inset-bottom));
     box-shadow: 0 16px 50px #10161045;
@@ -1635,4 +1635,13 @@ body.navigation-active .mutebtn {
 }
 .privacydialog .btn {
   width: 100%;
+}
+
+/* Zoom buttons and map credits always sit inside the visible screen, clear of
+   the phone's gesture bar. */
+.leaflet-bottom {
+  bottom: env(safe-area-inset-bottom, 0px);
+}
+.leaflet-right {
+  right: env(safe-area-inset-right, 0px);
 }
