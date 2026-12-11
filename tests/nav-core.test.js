@@ -261,8 +261,8 @@ test("Finnish localization: turnInstruction, bandPhrase, speechLocale, and promp
     turnInstruction(
       {
         instruction:
-          "Aja liikenneympyrään ja poistu liittymästä 2 tielle {wayname}",
-        name: "-",
+          "Aja liikenneympyrään ja poistu liittymästä 2 tielle",
+        name: "Kauklahdenväylä",
       },
       "fi",
     ),
