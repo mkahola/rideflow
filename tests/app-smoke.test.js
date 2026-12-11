@@ -531,6 +531,35 @@ test("Finnish navigation prompts", async () => {
   els["#navigateBtn"].onclick();
 });
 
+test("rally prompts: turn instructions stay on the banner, not spoken", async () => {
+  // Ride the Finnish scenario's route again in English rally.
+  if (body.classes.has("navigation-active")) els["#navigateBtn"].onclick();
+  els["#promptLang"].value = "en-rally";
+  els["#promptLang"].listeners.change();
+  // Arriving ended the ride and cleared the stops: build the route again.
+  Object.assign(stubGps, { latitude: 60.01, longitude: 24.03 });
+  mapHandlers.click({ latlng: { lat: 60.0, lng: 24.05 } });
+  mapHandlers.click({ latlng: { lat: 60.002, lng: 24.04 } });
+  await sleep(700);
+  spoken.length = 0;
+  els["#navigateBtn"].onclick();
+  await sleep(200);
+  assert.ok(body.classes.has("navigation-active"), "navigation starts");
+  assert.ok(
+    !spoken.some((t) => /Navigation started|Turn|turn/.test(t)),
+    spoken.join(" | "),
+  );
+  fix(24.0475, 60.00125);
+  assert.equal(els["#navBanner"].hidden, false, "turn box shows near the turn");
+  assert.ok(
+    !spoken.some((t) => /Turn|turn|meters/.test(t)),
+    spoken.join(" | "),
+  );
+  els["#navigateBtn"].onclick();
+  els["#promptLang"].value = "en";
+  els["#promptLang"].listeners.change();
+});
+
 test("index.html only redirects to rideflow.html (no second copy of the app)", async () => {
   const { readFileSync } = await import("node:fs");
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");

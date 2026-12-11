@@ -1991,6 +1991,11 @@ $("#locBtn").onclick = async () => {
 };
 startLiveLocation();
 const intercom = createIntercom();
+// Turn instructions are spoken only with the normal prompts; the rally ones
+// leave turns to the banner at the top and speak just the pace notes.
+function speakTurn(text) {
+  if (!rallyNotes) speak(text);
+}
 // { radio: true } plays the pace note over the rally car intercom.
 function speak(text, { radio = false } = {}) {
   if (navMuted || !("speechSynthesis" in window)) return;
@@ -2058,7 +2063,7 @@ function startNavigationMode() {
   showDistanceLeft(null);
   $("#mapstatus").textContent = "· NAVIGATION ACTIVE";
   $("#navigateBtn").innerHTML = NAV_STOP_LABEL;
-  speak(
+  speakTurn(
     navPrompt(
       "navStarted",
       promptLang,
@@ -2974,7 +2979,7 @@ function onNavPosition(pos) {
   const band = turnStep ? distanceBand(remaining) : "none";
   if (lastSpokenStep !== turnIndex || lastSpokenBand !== band) {
     if (turnStep && band !== "far")
-      speak(bandPhrase(band, promptLang) + ", " + spokenTurnText);
+      speakTurn(bandPhrase(band, promptLang) + ", " + spokenTurnText);
     lastSpokenStep = turnIndex;
     lastSpokenBand = band;
   }
@@ -3149,7 +3154,7 @@ $("#voiceBtn").onclick = () => {
     : "Mute voice prompts";
   if (navMuted && "speechSynthesis" in window) speechSynthesis.cancel();
   else if (navActive)
-    speak(
+    speakTurn(
       navSteps[navIndex]
         ? turnInstruction(navSteps[navIndex], promptLang)
         : navPrompt("voiceOn", promptLang),
