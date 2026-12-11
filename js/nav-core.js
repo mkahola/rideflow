@@ -333,19 +333,73 @@ export function navPrompt(key, lang = "en", a, b, c) {
   }
 }
 
-// Reduce a long GPX point list to something the router accepts.
-// Always keeps the first and last point; never returns more than `max`.
+// Reduce a long GPX point list to something the router accepts (`max` stops).
+// A list that already fits is returned untouched. Otherwise both ends and the
+// named points (waypoints such as a shop or a viewpoint) are kept, and the
+// remaining places go to the points that bend the track most, so its shape
+// survives.
 export function sampleGpxPoints(points, max = 48) {
   if (points.length <= max) return points.slice();
-  const step = Math.max(1, Math.floor(points.length / 18));
-  const picked = points.filter(
-    (p, i) => i === 0 || i === points.length - 1 || i % step === 0,
-  );
-  if (picked.length <= max) return picked;
-  // Too many even after sampling: thin evenly but keep both ends.
+  const keep = new Set([0, points.length - 1]);
+  for (let i = 0; i < points.length && keep.size < max / 2; i++)
+    if (points[i].name) keep.add(i);
+  // Distance of a point from the chord between two kept neighbours (flat
+  // approximation, fine for the short spans of a ride).
+  const kLon = Math.cos((points[0].lat * Math.PI) / 180);
+  const dev = (i, a, b) => {
+    const ax = points[a].lon * kLon,
+      ay = points[a].lat,
+      bx = points[b].lon * kLon,
+      by = points[b].lat,
+      px = points[i].lon * kLon,
+      py = points[i].lat,
+      dx = bx - ax,
+      dy = by - ay,
+      len2 = dx * dx + dy * dy,
+      t = len2
+        ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2))
+        : 0;
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  };
+  while (keep.size < max) {
+    const sorted = [...keep].sort((x, y) => x - y);
+    let best = -1,
+      bestScore = -1;
+    for (let k = 0; k + 1 < sorted.length; k++) {
+      const a = sorted[k],
+        b = sorted[k + 1];
+      for (let i = a + 1; i < b; i++) {
+        // Bendiest point first; on a straight stretch the middle of the gap.
+        const score = dev(i, a, b) + Math.min(i - a, b - i) * 1e-9;
+        if (score > bestScore) ((bestScore = score), (best = i));
+      }
+    }
+    if (best < 0) break;
+    keep.add(best);
+  }
+  return [...keep].sort((x, y) => x - y).map((i) => points[i]);
+}
+
+// A route through many GPX points is one ORS leg per point, so every point
+// would read "Arrive at your destination" and "Head north on ...". Keep only
+// the first departure and the final arrival; the distance of a dropped
+// departure is added to the step before it.
+export function tidyGpxSteps(steps) {
   const out = [];
-  for (let k = 0; k < max; k++)
-    out.push(picked[Math.round((k * (picked.length - 1)) / (max - 1))]);
+  steps.forEach((s, i) => {
+    const first = i === 0,
+      last = i === steps.length - 1;
+    if (s.type === 10 && !last) return;
+    if (s.type === 11 && !first && out.length) {
+      const prev = out[out.length - 1];
+      prev.distance = (prev.distance || 0) + (s.distance || 0);
+      prev.duration = (prev.duration || 0) + (s.duration || 0);
+      if (Array.isArray(prev.way_points) && Array.isArray(s.way_points))
+        prev.way_points = [prev.way_points[0], s.way_points[1]];
+      return;
+    }
+    out.push({ ...s });
+  });
   return out;
 }
 

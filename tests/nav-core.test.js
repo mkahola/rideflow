@@ -25,6 +25,7 @@ import {
   offsetCoordinate,
   routeStopsForReroute,
   sampleGpxPoints,
+  tidyGpxSteps,
   snapToRoute,
   speechLocale,
   stepIcon,
@@ -945,4 +946,78 @@ test("rally pace notes: corners, grades, chaining, calling", () => {
     paceAlert(notes, notes[0].at - 100, 15, f3, [notes[0].at]),
     null,
   );
+});
+
+test("sampleGpxPoints: 49 points are not thinned to 26", () => {
+  const pts = Array.from({ length: 49 }, (_, i) => ({
+    lat: 60 + i * 1e-3,
+    lon: 24,
+  }));
+  assert.equal(sampleGpxPoints(pts, 48).length, 48);
+  assert.equal(sampleGpxPoints(pts.slice(0, 48), 48).length, 48);
+});
+
+test("sampleGpxPoints keeps named points and the corners of the track", () => {
+  // An L-shaped track of 200 points with two named points.
+  const pts = [];
+  for (let i = 0; i < 100; i++) pts.push({ lat: 60, lon: 24 + i * 1e-3 });
+  for (let i = 1; i <= 100; i++) pts.push({ lat: 60 + i * 1e-3, lon: 24.099 });
+  pts[30].name = "lasihytti";
+  pts[150].name = "K-Supermarket Lasihytti";
+  const s = sampleGpxPoints(pts, 20);
+  assert.equal(s.length, 20);
+  assert.ok(s.some((p) => p.name === "lasihytti"));
+  assert.ok(s.some((p) => p.name === "K-Supermarket Lasihytti"));
+  assert.equal(s[0], pts[0]);
+  assert.equal(s.at(-1), pts.at(-1));
+  assert.ok(s.includes(pts[99]), "the corner is kept");
+});
+
+test("tidyGpxSteps drops repeated departures and arrivals between points", () => {
+  const steps = [
+    {
+      type: 11,
+      distance: 0.1,
+      duration: 10,
+      way_points: [0, 1],
+      instruction: "Head north",
+    },
+    {
+      type: 1,
+      distance: 0.2,
+      duration: 20,
+      way_points: [1, 3],
+      instruction: "Turn right",
+    },
+    {
+      type: 10,
+      distance: 0,
+      duration: 0,
+      way_points: [3, 3],
+      instruction: "Arrive",
+    },
+    {
+      type: 11,
+      distance: 0.3,
+      duration: 30,
+      way_points: [3, 5],
+      instruction: "Head east",
+    },
+    {
+      type: 10,
+      distance: 0,
+      duration: 0,
+      way_points: [5, 5],
+      instruction: "Arrive",
+    },
+  ];
+  const out = tidyGpxSteps(steps);
+  assert.deepEqual(
+    out.map((s) => s.type),
+    [11, 1, 10],
+  );
+  assert.equal(out[1].distance, 0.2 + 0.3);
+  assert.deepEqual(out[1].way_points, [1, 5]);
+  assert.equal(out[2].instruction, "Arrive");
+  assert.equal(steps[1].distance, 0.2, "input is not modified");
 });

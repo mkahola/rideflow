@@ -19,6 +19,7 @@ import {
   offsetCoordinate,
   routeStopsForReroute,
   sampleGpxPoints,
+  tidyGpxSteps,
   snapToRoute,
   speechLocale,
   speedLimitAt,
@@ -448,7 +449,7 @@ function draw(fitMap = true) {
       if (s.gpx) {
         if (gpxRow) return "";
         gpxRow = true;
-        return `<div class="stop end"><span class="pin"></span><div class="stopinfo"><div class="stopname">GPX track</div><div class="stopmeta">IMPORTED · ${gpxCount} points · start and finish flags</div></div><button class="remove" title="Remove GPX track" data-remove-gpx="1">×</button></div>`;
+        return `<div class="stop end"><span class="pin"></span><div class="stopinfo"><div class="stopname">${esc(gpxLabel)}</div><div class="stopmeta">IMPORTED · ${gpxCount + (stops[0]?.gpxStart ? 1 : 0)} points · start and finish flags</div></div><button class="remove" title="Remove GPX track" data-remove-gpx="1">×</button></div>`;
       }
       let position = s.pending
           ? i === 0 && startMode === "address"
@@ -535,6 +536,21 @@ window.removeStop = removeStop;
 function removeGpxTrack() {
   if (editingLocked()) return notify("End navigation to edit stops.");
   stops = stops.filter((s) => !s.gpx);
+  if (stops[0]?.gpxStart) {
+    // Back to starting from the live location.
+    startMode = "current";
+    startLocationLocked = false;
+    $("#startMode").value = "current";
+    $("#startAddressRow").hidden = true;
+    $("#startAddress").value = "";
+    stops[0] = {
+      name: "Current location",
+      lat: liveLast ? liveLast[1] : NaN,
+      lon: liveLast ? liveLast[0] : NaN,
+      type: "start",
+      pending: !liveLast,
+    };
+  }
   draw(false);
   scheduleRouteBuild({ fit: false });
 }
@@ -1135,35 +1151,85 @@ addressInput.addEventListener("blur", () =>
   setTimeout(() => hideAddressSuggestions(), 150),
 );
 $("#addAddress").onclick = addAddress;
-function parseGPX(txt) {
+let gpxLabel = "GPX track";
+function parseGPX(txt, fileName = "") {
   if (editingLocked())
     throw Error("End navigation before importing a GPX file.");
   let xml = new DOMParser().parseFromString(txt, "application/xml");
   if (xml.querySelector("parsererror"))
     throw Error("This GPX file could not be read.");
-  let pts = [...xml.querySelectorAll("trkpt,rtept,wpt")]
-    .map((p) => ({
-      lat: +p.getAttribute("lat"),
-      lon: +p.getAttribute("lon"),
-      name: p.querySelector("name")?.textContent?.trim() || "",
-    }))
-    .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  const readPoints = (sel) =>
+    [...xml.querySelectorAll(sel)]
+      .map((p) => ({
+        lat: +p.getAttribute("lat"),
+        lon: +p.getAttribute("lon"),
+        name: p.querySelector("name")?.textContent?.trim() || "",
+      }))
+      .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  // The path is the track (or route); stand-alone waypoints only lend their
+  // names to the path points they sit on.
+  let pts = readPoints("trkpt");
+  if (pts.length < 2) pts = readPoints("rtept");
+  const waypoints = readPoints("wpt");
+  if (pts.length < 2) pts = waypoints;
+  else
+    for (const w of waypoints) {
+      let best = null,
+        bestD = 60;
+      for (const p of pts) {
+        const d = haversine([w.lon, w.lat], [p.lon, p.lat]);
+        if (d < bestD) (bestD = d), (best = p);
+      }
+      if (best && !best.name) best.name = w.name;
+    }
   if (pts.length < 2)
     throw Error("GPX needs at least two track or route points.");
+  const title =
+    xml.querySelector("trk > name, rte > name, metadata > name")
+      ?.textContent?.trim() ||
+    fileName.replace(/\.gpx$/i, "") ||
+    "GPX track";
+  gpxLabel = title;
   const sampled = sampleGpxPoints(pts);
+  // The route starts where the track starts, so it can be calculated (and
+  // shown with distance, time and directions) without waiting for GPS.
+  const [first, ...rest] = sampled;
+  startMode = "address";
+  startLocationLocked = true;
+  $("#startMode").value = "address";
+  $("#startAddressRow").hidden = false;
+  $("#startAddress").value = first.name || "Track start";
   stops = [
-    { ...stops[0] },
-    ...sampled.map((p, i) => ({
+    {
+      name: first.name || "Track start",
+      lat: first.lat,
+      lon: first.lon,
+      type: "start",
+      pending: false,
+      gpxStart: true,
+    },
+    ...rest.map((p, i) => ({
       ...p,
-      name: p.name || "GPX point " + (i + 1),
-      type: i === sampled.length - 1 ? "end" : "waypoint",
+      name: p.name || "GPX point " + (i + 2),
+      type: i === rest.length - 1 ? "end" : "waypoint",
       gpx: true,
     })),
   ];
   draw(false);
-  scheduleRouteBuild();
-  $("#mapstatus").textContent = "· GPX WAYPOINTS LOADED";
-  notify(`${pts.length} GPX points loaded · ${stops.length} route stops`);
+  // Show the whole track right away.
+  map.fitBounds(
+    L.latLngBounds(sampled.map((p) => [p.lat, p.lon])).pad(0.18),
+    { animate: false },
+  );
+  scheduleRouteBuild({ fit: false });
+  $("#mapstatus").textContent = "· GPX LOADED";
+  notify(
+    `${title}: ${pts.length} points imported` +
+      (sampled.length < pts.length
+        ? `, ${sampled.length} used for routing`
+        : "") +
+      " · route starts at the track start",
+  );
 }
 $("#gpxBtn").onclick = () => $("#gpxFile").click();
 // ---- GPX export ------------------------------------------------------------
@@ -1214,7 +1280,7 @@ $("#gpxFile").onchange = async (e) => {
   let f = e.target.files[0];
   if (!f) return;
   try {
-    parseGPX(await f.text());
+    parseGPX(await f.text(), f.name);
   } catch (err) {
     notify(err.message);
   }
@@ -1290,7 +1356,8 @@ function applyRoute(data, { fit = true } = {}) {
   $("#distance").textContent =
     dist >= 100 ? `${Math.round(dist)} km` : `${dist.toFixed(1)} km`;
   $("#duration").textContent = formatTime(time);
-  const steps = (prop.segments || []).flatMap((x) => x.steps || []);
+  const allSteps = (prop.segments || []).flatMap((x) => x.steps || []),
+    steps = stops.some((s) => s.gpx) ? tidyGpxSteps(allSteps) : allSteps;
   $("#turns").textContent = steps.length;
   $("#stepBadge").textContent = `${steps.length} DIRECTIONS`;
   navSteps = steps;
