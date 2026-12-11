@@ -51,6 +51,7 @@ import {
   readSavedRoute,
   writeSavedRoute,
 } from "./offline.js";
+import { createIntercom } from "./intercom.js";
 import { initInstallPrompt } from "./install.js";
 import { ATTRIBUTION as MAP3D_ATTRIBUTION, createView3D } from "./map3d.js";
 const $ = (s) => document.querySelector(s);
@@ -597,7 +598,7 @@ function updatePaceNotes(along, speedMs) {
   const hit = paceAlert(paceList, along, speedMs, paceFired, maneuvers);
   if (!hit) return;
   if ("speechSynthesis" in window && speechSynthesis.speaking) return;
-  speak(paceNoteText(hit.note, hit.distance, promptLang));
+  speak(paceNoteText(hit.note, hit.distance, promptLang), { radio: true });
 }
 
 // Route options (ORS avoid_features), remembered between visits.
@@ -1576,6 +1577,7 @@ setInterval(checkProxy, PROXY_CHECK_MS).unref?.();
 refreshOfflineState();
 // One button starts and stops navigation.
 $("#navigateBtn").onclick = () => {
+  intercom.unlock(); // a tap is needed before the browser plays any sound
   if (navActive || navStarting) {
     closePlanner();
     return endRide();
@@ -1850,9 +1852,12 @@ $("#locBtn").onclick = async () => {
   }
 };
 startLiveLocation();
-function speak(text) {
+const intercom = createIntercom();
+// { radio: true } plays the pace note over the rally car intercom.
+function speak(text, { radio = false } = {}) {
   if (navMuted || !("speechSynthesis" in window)) return;
   speechSynthesis.cancel();
+  intercom.close();
   const locale = speechLocale(promptLang);
   let u = new SpeechSynthesisUtterance(text);
   u.lang = locale;
@@ -1872,6 +1877,18 @@ function speak(text) {
   }
   u.rate = 1.02;
   u.volume = 1;
+  if (radio) {
+    // A co-driver reads fast, a touch low, straight into the mic.
+    u.rate = 1.12;
+    u.pitch = 0.9;
+    const stop = () => intercom.close();
+    u.onend = u.onerror = stop;
+    const delay = intercom.open();
+    // Never leave the static running if the voice never starts or ends.
+    setTimeout(stop, 15000 + delay);
+    setTimeout(() => speechSynthesis.speak(u), delay);
+    return;
+  }
   speechSynthesis.speak(u);
 }
 function startNavigationMode() {
