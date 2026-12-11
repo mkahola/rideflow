@@ -32,6 +32,10 @@ import {
   overpassFuelQuery,
   fuelBrand,
   fuelFromOverpass,
+  paceNotes,
+  paceNoteText,
+  paceAlert,
+  paceGrade,
 } from "../js/nav-core.js";
 
 const near = (a, b, tol) =>
@@ -879,5 +883,66 @@ test("fuel stations: query, brand logos, Overpass parsing", () => {
       ["node/1", "abc", 60.1],
       ["way/2", "other", 61],
     ],
+  );
+});
+
+test("rally pace notes: corners, grades, chaining, calling", () => {
+  let lat = 60,
+    lon = 24,
+    hd = 0;
+  const c = [[lon, lat]];
+  const go = (m) => {
+    const steps = Math.max(1, Math.round(m / 10));
+    for (let i = 0; i < steps; i++) {
+      [lat, lon] = offsetCoordinate(lat, lon, hd, m / steps);
+      c.push([lon, lat]);
+    }
+  };
+  const arc = (r, deg, sign) => {
+    for (let i = 0; i < deg / 5; i++) {
+      hd += sign * 5;
+      go((r * 5 * Math.PI) / 180);
+    }
+  };
+  go(300);
+  arc(40, 90, 1);
+  go(40);
+  arc(12, 170, -1);
+  go(200);
+  arc(150, 60, 1);
+  go(100);
+  const notes = paceNotes(c, buildCumulative(c));
+  assert.equal(notes.length, 2);
+  assert.deepEqual(
+    notes[0].parts.map((p) => [p.dir, p.grade]),
+    [
+      ["right", 2],
+      ["left", 0],
+    ],
+  );
+  assert.ok(Math.abs(notes[0].at - 280) <= 20);
+  assert.equal(paceNoteText(notes[0], 183), "200, right 2, into left hairpin");
+  assert.equal(
+    paceNoteText(notes[0], 80, "fi"),
+    "80, oikea 2, heti vasen takapiikki",
+  );
+  assert.equal(paceGrade(500), 6);
+  // Straight road: nothing to call.
+  assert.deepEqual(
+    paceNotes(c.slice(0, 25), buildCumulative(c.slice(0, 25))),
+    [],
+  );
+  // Called once, within the lead distance, never when too close or at a turn.
+  const fired = new Set();
+  assert.equal(paceAlert(notes, 0, 15, fired), null);
+  const hit = paceAlert(notes, notes[0].at - 100, 15, fired);
+  assert.equal(Math.round(hit.distance), 100);
+  assert.equal(paceAlert(notes, notes[0].at - 90, 15, fired), null);
+  const f2 = new Set();
+  assert.equal(paceAlert(notes, notes[0].at - 10, 15, f2), null);
+  const f3 = new Set();
+  assert.equal(
+    paceAlert(notes, notes[0].at - 100, 15, f3, [notes[0].at]),
+    null,
   );
 });

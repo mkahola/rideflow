@@ -26,6 +26,9 @@ import {
   limitNearPoint,
   overpassCameraQuery,
   overpassFuelQuery,
+  paceNotes,
+  paceNoteText,
+  paceAlert,
   fuelFromOverpass,
   parseMaxspeed,
   camerasFromOverpass,
@@ -548,27 +551,53 @@ map.on("popupopen", (e) => {
     b.addEventListener("click", () => removeStop(Number(b.dataset.remove)));
 });
 
-// Prompt language (English / Finnish), remembered between visits.
-const PROMPT_LANG_KEY = "rideflow-prompt-lang";
-let promptLang = "en";
+// Prompt language, remembered between visits: "en", "fi", or with rally style
+// pace notes ("150, left 4 tightens, into right 2") "en-rally" / "fi-rally".
+const PROMPT_LANG_KEY = "rideflow-prompt-lang",
+  PROMPT_OPTIONS = ["en", "fi", "en-rally", "fi-rally"];
+let promptOption = "en",
+  promptLang = "en",
+  rallyNotes = false;
+function setPromptOption(option) {
+  promptOption = PROMPT_OPTIONS.includes(option) ? option : "en";
+  promptLang = normalizePromptLang(promptOption.slice(0, 2));
+  rallyNotes = promptOption.endsWith("-rally");
+}
 try {
-  promptLang = normalizePromptLang(localStorage.getItem(PROMPT_LANG_KEY));
+  setPromptOption(localStorage.getItem(PROMPT_LANG_KEY));
 } catch {}
 const promptLangSelect = $("#promptLang");
 if (promptLangSelect) {
-  promptLangSelect.value = promptLang;
+  promptLangSelect.value = promptOption;
   promptLangSelect.addEventListener("change", () => {
     if (editingLocked()) {
-      promptLangSelect.value = promptLang;
+      promptLangSelect.value = promptOption;
       return notify(navPrompt("langLocked", promptLang));
     }
-    promptLang = normalizePromptLang(promptLangSelect.value);
+    const before = promptLang;
+    setPromptOption(promptLangSelect.value);
     try {
-      localStorage.setItem(PROMPT_LANG_KEY, promptLang);
+      localStorage.setItem(PROMPT_LANG_KEY, promptOption);
     } catch {}
     notify(navPrompt("langChanged", promptLang));
-    if (stops.length > 1) scheduleRouteBuild({ fit: false });
+    // The route text (turn instructions) only depends on the language.
+    if (stops.length > 1 && promptLang !== before)
+      scheduleRouteBuild({ fit: false });
   });
+}
+let paceList = [],
+  paceFired = new Set();
+// Read at every navigation fix. Turn instructions and camera warnings have
+// priority: a pace note never interrupts speech and stays quiet near a turn.
+function updatePaceNotes(along, speedMs) {
+  if (!rallyNotes || along == null || !paceList.length) return;
+  const maneuvers = navSteps
+    .filter((st) => TURN_TYPES.includes(st.type))
+    .map((st) => st._startMeters);
+  const hit = paceAlert(paceList, along, speedMs, paceFired, maneuvers);
+  if (!hit) return;
+  if ("speechSynthesis" in window && speechSynthesis.speaking) return;
+  speak(paceNoteText(hit.note, hit.distance, promptLang));
 }
 
 // Route options (ORS avoid_features), remembered between visits.
@@ -2649,6 +2678,7 @@ function onNavPosition(pos) {
     inFinland(markerCoordinate[1], markerCoordinate[0]),
   );
   updateCameraWarnings(offRouteActive ? null : along);
+  updatePaceNotes(offRouteActive ? null : along, pos.coords.speed);
   const routeLength = routeCumulative[routeCumulative.length - 1] || 0;
   showDistanceLeft(arrived ? 0 : routeLength - along, routeLength);
   if (arrived || (!offRouteActive && routeLength - along <= ARRIVAL_M)) {
@@ -2810,6 +2840,8 @@ function prepareNavProgress() {
   const coords = routeData.features[0].geometry.coordinates;
   routeCumulative = buildCumulative(coords);
   annotateStepEnds(navSteps, routeCumulative);
+  paceList = paceNotes(coords, routeCumulative);
+  paceFired = new Set();
   return coords;
 }
 // Builds a new route from the rider's current position to the remaining

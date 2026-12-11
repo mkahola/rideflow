@@ -1006,3 +1006,171 @@ export function fuelFromOverpass(data) {
   }
   return out;
 }
+
+// ---- Rally style pace notes -------------------------------------------------
+// Corners are read from the route geometry: "Left 4 tightens into right 2".
+// Grades follow the rally scale: hairpin, then 1 (very tight) to 5 (fast);
+// anything gentler than 5 is not called.
+const PACE_STEP_M = 10,
+  PACE_MIN_TURN_DEG = 2.3, // per 10 m, i.e. a radius under ~250 m
+  PACE_MIN_ANGLE_DEG = 25,
+  PACE_CHAIN_GAP_M = 60;
+const wrapDeg = (d) => ((d + 540) % 360) - 180;
+
+// Points every PACE_STEP_M metres along the route: [[lon, lat], ...]
+function resampleRoute(coords, cumulative) {
+  const total = cumulative[cumulative.length - 1] || 0,
+    out = [];
+  let seg = 0;
+  for (let s = 0; s <= total; s += PACE_STEP_M) {
+    while (seg < coords.length - 2 && cumulative[seg + 1] < s) seg++;
+    const len = cumulative[seg + 1] - cumulative[seg] || 1,
+      t = Math.min(1, Math.max(0, (s - cumulative[seg]) / len));
+    out.push([
+      coords[seg][0] + (coords[seg + 1][0] - coords[seg][0]) * t,
+      coords[seg][1] + (coords[seg + 1][1] - coords[seg][1]) * t,
+    ]);
+  }
+  return out;
+}
+
+export function paceGrade(radiusM, angleDeg = 0) {
+  if (angleDeg >= 135 || radiusM < 15) return 0; // hairpin
+  if (radiusM < 30) return 1;
+  if (radiusM < 45) return 2;
+  if (radiusM < 70) return 3;
+  if (radiusM < 110) return 4;
+  if (radiusM < 170) return 5;
+  return 6;
+}
+
+// [{ at, end, dir: "left"|"right", grade, mods: ["tightens"|"opens"|"long"],
+//    parts: [{ dir, grade, mods }] }] ordered along the route (metres).
+export function paceNotes(coords, cumulative) {
+  if (!Array.isArray(coords) || coords.length < 3) return [];
+  const pts = resampleRoute(coords, cumulative);
+  if (pts.length < 6) return [];
+  const bear = [];
+  for (let i = 0; i + 1 < pts.length; i++)
+    bear.push(bearingDegrees(pts[i], pts[i + 1]));
+  const raw = [];
+  for (let i = 0; i + 1 < bear.length; i++)
+    raw.push(wrapDeg(bear[i + 1] - bear[i]));
+  // Light smoothing over three samples.
+  const turn = raw.map((_, i) => {
+    const a = raw[i - 1] ?? raw[i],
+      c = raw[i + 1] ?? raw[i];
+    return (a + raw[i] + c) / 3;
+  });
+  const corners = [];
+  let cur = null,
+    gap = 0;
+  const close = () => {
+    if (cur && cur.angle >= PACE_MIN_ANGLE_DEG) corners.push(cur);
+    cur = null;
+    gap = 0;
+  };
+  for (let i = 0; i < turn.length; i++) {
+    const t = turn[i],
+      sign = Math.sign(t);
+    if (Math.abs(t) >= PACE_MIN_TURN_DEG) {
+      if (cur && cur.sign !== sign) close();
+      if (!cur) cur = { sign, from: i, to: i, angle: 0, radii: [] };
+      cur.to = i;
+      cur.angle += Math.abs(t);
+      cur.radii.push(PACE_STEP_M / ((Math.abs(t) * Math.PI) / 180));
+      gap = 0;
+    } else if (cur && ++gap > 2) close();
+    else if (cur) cur.angle += Math.abs(t);
+  }
+  close();
+  const notes = corners.map((c) => {
+    const radius = Math.min(...c.radii),
+      half = Math.max(1, Math.floor(c.radii.length / 2)),
+      avg = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1),
+      r1 = avg(c.radii.slice(0, half)),
+      r2 = avg(c.radii.slice(half)),
+      length = (c.to - c.from + 1) * PACE_STEP_M,
+      mods = [];
+    if (r2 < r1 * 0.7) mods.push("tightens");
+    else if (r2 > r1 * 1.4) mods.push("opens");
+    if (length > 120 && c.angle > 40) mods.push("long");
+    const part = {
+      dir: c.sign < 0 ? "left" : "right",
+      grade: paceGrade(radius, c.angle),
+      mods,
+    };
+    return {
+      at: c.from * PACE_STEP_M,
+      end: (c.to + 1) * PACE_STEP_M,
+      ...part,
+      parts: [part],
+    };
+  });
+  // Only call corners of grade 5 or tighter, chain the ones that follow close.
+  const out = [];
+  for (const n of notes) {
+    if (n.grade > 5) continue;
+    const prev = out[out.length - 1];
+    if (prev && n.at - prev.end <= PACE_CHAIN_GAP_M && prev.parts.length < 3) {
+      prev.parts.push(n.parts[0]);
+      prev.end = n.end;
+    } else out.push(n);
+  }
+  return out;
+}
+
+const PACE_FI = {
+  left: "vasen",
+  right: "oikea",
+  hairpin: "takapiikki",
+  tightens: "kirraa",
+  opens: "aukeaa",
+  long: "pitkä",
+  into: "heti",
+};
+export function paceNoteText(note, distance, lang = "en") {
+  const fi = normalizePromptLang(lang) === "fi",
+    w = (k) => (fi ? PACE_FI[k] : k),
+    part = (p) =>
+      [
+        p.grade === 0
+          ? `${w(p.dir)} ${w("hairpin")}`
+          : `${w(p.dir)} ${p.grade}`,
+        ...p.mods.map(w),
+      ].join(" ");
+  const d =
+    distance >= 100
+      ? Math.round(distance / 50) * 50
+      : Math.round(distance / 10) * 10;
+  return `${d}, ${note.parts.map(part).join(`, ${w("into")} `)}`;
+}
+
+export const PACE_LEAD_S = 7,
+  PACE_MIN_LEAD_M = 120,
+  PACE_MAX_LEAD_M = 350,
+  PACE_MIN_CALL_M = 35,
+  PACE_NEAR_TURN_M = 70;
+// The note to read now, or null. `fired` (a Set of note.at) is updated: notes
+// already passed, too close to call, or next to a spoken turn instruction
+// (maneuverMeters) are marked silently so they are never read late.
+export function paceAlert(notes, along, speedMs, fired, maneuverMeters = []) {
+  const lead = Math.min(
+    PACE_MAX_LEAD_M,
+    Math.max(
+      PACE_MIN_LEAD_M,
+      (Number(speedMs) > 1 ? speedMs : 15) * PACE_LEAD_S,
+    ),
+  );
+  for (const n of notes) {
+    if (fired.has(n.at)) continue;
+    const d = n.at - along;
+    if (d > lead) break;
+    fired.add(n.at);
+    if (d < PACE_MIN_CALL_M) continue;
+    if (maneuverMeters.some((m) => Math.abs(m - n.at) <= PACE_NEAR_TURN_M))
+      continue;
+    return { note: n, distance: d };
+  }
+  return null;
+}
