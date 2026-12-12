@@ -53,7 +53,7 @@ import {
   writeSavedRoute,
 } from "./offline.js";
 import { createIntercom } from "./intercom.js";
-import { initInstallPrompt } from "./install.js";
+import { initInstallPrompt, isStandalone } from "./install.js";
 import { ATTRIBUTION as MAP3D_ATTRIBUTION, createView3D } from "./map3d.js";
 const $ = (s) => document.querySelector(s);
 const NAV_START_LABEL = '<span style="font-size:15px">➤</span>Navigate',
@@ -2084,8 +2084,23 @@ function startNavigationMode() {
   );
   if (navigator.vibrate) navigator.vibrate(80);
 }
+// An installed app (display: fullscreen / standalone in the manifest) already
+// has the whole screen. Asking the browser for fullscreen on top of that and
+// leaving it again when the ride ends resizes the window without the page
+// being told, which pushed the zoom buttons and map credits off screen.
+const runsAsInstalledApp = () => {
+  try {
+    return isStandalone();
+  } catch {
+    return false;
+  }
+};
 async function enterAndroidFullscreen() {
-  if (!/Android/i.test(navigator.userAgent) || document.fullscreenElement)
+  if (
+    !/Android/i.test(navigator.userAgent) ||
+    document.fullscreenElement ||
+    runsAsInstalledApp()
+  )
     return;
   if (!document.documentElement.requestFullscreen) {
     notify("Fullscreen is not supported by this browser.");
@@ -2101,7 +2116,7 @@ async function enterAndroidFullscreen() {
   }
 }
 function exitAndroidFullscreen() {
-  if (!androidFullscreenActive) return;
+  if (!androidFullscreenActive || runsAsInstalledApp()) return;
   androidFullscreenActive = false;
   if (document.fullscreenElement && document.exitFullscreen)
     document.exitFullscreen().catch(() => {});
@@ -3120,8 +3135,11 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   if (!keepFullscreen) exitAndroidFullscreen();
   // The oversized navigation map shrinks back and the browser bars return:
   // refit the map a few times as the screen settles.
-  [0, 300, 900].forEach((ms) =>
-    setTimeout(() => scheduleMapResize({ force: true }), ms),
+  [0, 300, 900, 2000].forEach((ms) =>
+    setTimeout(() => {
+      syncAppHeight();
+      scheduleMapResize({ force: true });
+    }, ms),
   );
   if (map._panAnim?._inProgress || map._animatingZoom || map._flyToFrame) {
     if (typeof map.stop === "function") map.stop();
