@@ -220,3 +220,10 @@ test("a saved group is offered at start", () => {
   g.join("ride-9", "Kim");
   assert.deepEqual(g.saved(), { group: "ride-9", nick: "Kim", joined: true });
 });
+
+test("rider pin CSS leaves the marker's own position alone (Leaflet/MapLibre use absolute)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
+  const rule = /\n\.group-pin \{([^}]*)\}/.exec(css)[1];
+  assert.doesNotMatch(rule.replace(/\/\*[\s\S]*?\*\//g, ""), /position\s*:/);
+});

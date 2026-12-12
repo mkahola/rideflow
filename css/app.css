@@ -1672,7 +1672,8 @@ body.navigation-active .mutebtn {
 
 /* Group ride: light blue circle, black line to 10 o'clock, nickname */
 .group-pin {
-  position: relative;
+  /* Leaflet and MapLibre position the marker (absolute); the children below
+     are placed against it. Do not set position here. */
   width: 18px;
   height: 18px;
   background: none;
