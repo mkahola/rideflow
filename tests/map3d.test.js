@@ -147,6 +147,9 @@ function fakeGl() {
       this.handlers = {};
       this.button = { dataset: { remove: "2" }, listeners: {} };
       this.button.addEventListener = (t, f) => (this.button.listeners[t] = f);
+      this.svButton = { dataset: { streetview: "2" }, listeners: {} };
+      this.svButton.addEventListener = (t, f) =>
+        (this.svButton.listeners[t] = f);
       gl.popups.push(this);
     }
     setLngLat() {
@@ -163,7 +166,10 @@ function fakeGl() {
       this.handlers[e] = f;
     }
     getElement() {
-      return { querySelector: () => this.button };
+      return {
+        querySelector: (sel) =>
+          sel === "[data-streetview]" ? this.svButton : this.button,
+      };
     }
     remove() {
       this.handlers.close?.();
@@ -182,6 +188,7 @@ function setup(overrides = {}) {
     select: [],
     moved: [],
     removed: [],
+    streetview: [],
   };
   const leaflet = {
     center: { lat: 60.2, lng: 24.7 },
@@ -221,6 +228,7 @@ function setup(overrides = {}) {
       onStopMove: (i, lat, lng) => calls.moved.push([i, lat, lng]),
       onStopSelect: (on) => calls.select.push(on),
       onStopRemove: (i) => calls.removed.push(i),
+      onStopStreetView: (i) => calls.streetview.push(i),
       cameraHtml: "<svg></svg>",
     },
   });
@@ -467,6 +475,10 @@ test("waypoint pins: draggable when allowed, popup selects, remove button", asyn
   assert.deepEqual(t.calls.select, [true]);
   popup.button.listeners.click({ currentTarget: popup.button });
   assert.deepEqual(t.calls.removed, [2]);
+  popup.svButton.listeners.click({
+    currentTarget: { dataset: { streetview: "2" } },
+  });
+  assert.deepEqual(t.calls.streetview, [2]);
   popup.handlers.close();
   assert.deepEqual(t.calls.select, [true, false]);
 

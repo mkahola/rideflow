@@ -1251,3 +1251,10 @@ export function paceAlert(notes, along, speedMs, fired, maneuverMeters = []) {
   }
   return null;
 }
+
+// Google Maps URL that opens Street View at a point (no API key needed; the
+// Google Maps app or a browser tab takes over).
+export function streetViewUrl(lat, lon) {
+  const f = (v) => (+v).toFixed(6);
+  return `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${f(lat)},${f(lon)}`;
+}

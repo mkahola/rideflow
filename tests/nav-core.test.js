@@ -37,6 +37,7 @@ import {
   paceNoteText,
   paceAlert,
   paceGrade,
+  streetViewUrl,
 } from "../js/nav-core.js";
 
 const near = (a, b, tol) =>
@@ -1058,4 +1059,11 @@ test("pace notes: a straight longer than 1000 m is called in Finnish only", () =
   assert.equal(hit.note.kind, "straight");
   assert.equal(paceAlert(notes, st[0].at + 10, 20, fired), null);
   assert.equal(paceAlert(notes, st[0].at + 900, 20, new Set()), null);
+});
+
+test("streetViewUrl opens Google Street View at the waypoint", () => {
+  assert.equal(
+    streetViewUrl(60.1699, 24.9384),
+    "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=60.169900,24.938400",
+  );
 });

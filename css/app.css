@@ -777,6 +777,7 @@ body.navigation-active .mapbottom {
   font-weight: 700;
   cursor: pointer;
   margin-top: 5px;
+  margin-right: 4px;
 }
 .leaflet-div-icon {
   background: transparent;

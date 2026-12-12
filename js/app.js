@@ -26,6 +26,7 @@ import {
   inFinland,
   limitNearPoint,
   overpassCameraQuery,
+  streetViewUrl,
   overpassFuelQuery,
   paceNotes,
   paceNoteText,
@@ -294,6 +295,7 @@ const view3d = createView3D({
     onStopMove: (i, lat, lng) => moveStop(i, { lat, lng }),
     onStopSelect: (on) => setStopEditing(on),
     onStopRemove: (i) => removeStop(i),
+    onStopStreetView: (i) => openStreetView(i),
     get cameraHtml() {
       return CAMERA_SVG;
     },
@@ -487,7 +489,7 @@ function draw(fitMap = true) {
       icon: flag ? flagIcon(flag) : pin(number),
       draggable: i !== 0 && !editingLocked(),
     }).addTo(map);
-    const popupHtml = `<b>${i === 0 ? "START" : i === stops.length - 1 ? "DESTINATION" : "WAYPOINT"} ${number}</b><br>${esc(s.name)}<br><button class="popupbtn" data-remove="${i}">Remove stop</button>`;
+    const popupHtml = `<b>${i === 0 ? "START" : i === stops.length - 1 ? "DESTINATION" : "WAYPOINT"} ${number}</b><br>${esc(s.name)}<br><button class="popupbtn" data-streetview="${i}">Streetview</button> <button class="popupbtn" data-remove="${i}">Remove</button>`;
     m.bindPopup(popupHtml);
     m.on("dragstart", () => setStopEditing(true));
     m.on("dragend", (e) => {
@@ -589,6 +591,11 @@ function setStopEditing(on) {
     stopLiveLocation();
   } else if (!navActive && !navStarting) startLiveLocation();
 }
+function openStreetView(i) {
+  const s = stops[i];
+  if (!s) return;
+  window.open(streetViewUrl(s.lat, s.lon), "_blank", "noopener");
+}
 function removeStop(i) {
   if (editingLocked()) return notify("End navigation to edit stops.");
   if (i === 0)
@@ -633,6 +640,11 @@ map.on("popupopen", (e) => {
   const b = e.popup.getElement()?.querySelector("[data-remove]");
   if (b)
     b.addEventListener("click", () => removeStop(Number(b.dataset.remove)));
+  const v = e.popup.getElement()?.querySelector("[data-streetview]");
+  if (v)
+    v.addEventListener("click", () =>
+      openStreetView(Number(v.dataset.streetview)),
+    );
 });
 
 // Prompt language, remembered between visits: "en", "fi", or with rally style

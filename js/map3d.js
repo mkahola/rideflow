@@ -119,7 +119,7 @@ export function loadMapLibre() {
 //   isNight()         use the dark style
 //   onClick(latlng)   tap on the map
 //   onUserDrag()      the rider started dragging the 3D map
-//   onStopMove(index, lat, lng), onStopSelect(selected), onStopRemove(index)
+//   onStopMove(index, lat, lng), onStopSelect(selected), onStopRemove(index), onStopStreetView(index)
 //   cameraHtml        markup of the speed camera icon
 // `map` is the Leaflet map.
 export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
@@ -472,6 +472,12 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       ?.querySelector("[data-remove]")
       ?.addEventListener("click", (ev) => {
         hooks.onStopRemove?.(Number(ev.currentTarget.dataset.remove));
+      });
+    popup
+      .getElement?.()
+      ?.querySelector("[data-streetview]")
+      ?.addEventListener("click", (ev) => {
+        hooks.onStopStreetView?.(Number(ev.currentTarget.dataset.streetview));
       });
   }
 
