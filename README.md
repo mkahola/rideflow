@@ -12,17 +12,23 @@ PWA: no build step, no framework.
 
 ## Layout
 
-| Path | Purpose |
-| --- | --- |
-| `rideflow.html` | The app page (`index.html` just redirects to it) |
-| `css/app.css` | Styles |
-| `js/app.js` | UI, map, GPS and navigation loop (ES module) |
-| `js/map3d.js` | Streetmap 3D: MapLibre GL canvas (OpenFreeMap tiles, extruded buildings) that mirrors the Leaflet camera with a tilt; loaded only when chosen, falls back to the flat street map |
-| `js/nav-core.js` | Pure helpers: geometry, snapping, step maths, speech bands |
-| `js/offline.js` | Offline map storage: tile download queue, saved route (Cache Storage) |
-| `sw.js` | Service worker: app shell, tile cache, offline-map lookup |
-| `worker/ors-proxy.js` | Reference Cloudflare Worker in front of OpenRouteService |
-| `tests/` | `node:test` unit tests and an end-to-end navigation smoke test |
+| Path                              | Purpose                                                                                                                                                                          |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rideflow.html`                   | The app page (`index.html` just redirects to it)                                                                                                                                 |
+| `css/app.css`                     | Styles                                                                                                                                                                           |
+| `js/app.js`                       | Wires everything together: map, route planning, GPS and the navigation loop (ES module)                                                                                          |
+| `js/config.js`                    | Configuration: Worker URL, base maps, storage keys, tuning constants                                                                                                             |
+| `js/dom.js`                       | DOM helpers (`$`, `esc`, `notify`)                                                                                                                                               |
+| `js/zoom.js`                      | Remembers the zoom the rider chose, per base map                                                                                                                                 |
+| `js/speech.js`                    | Prompt language option, speech synthesis and the rally intercom effect                                                                                                           |
+| `js/fuel.js`                      | Fuel stations: Overpass fetch, brand logos, navigate dialog                                                                                                                      |
+| `js/intercom.js`, `js/install.js` | Intercom sound effect, install prompt                                                                                                                                            |
+| `js/map3d.js`                     | Streetmap 3D: MapLibre GL canvas (OpenFreeMap tiles, extruded buildings) that mirrors the Leaflet camera with a tilt; loaded only when chosen, falls back to the flat street map |
+| `js/nav-core.js`                  | Pure helpers: geometry, snapping, step maths, speech bands                                                                                                                       |
+| `js/offline.js`                   | Offline map storage: tile download queue, saved route (Cache Storage)                                                                                                            |
+| `sw.js`                           | Service worker: app shell, tile cache, offline-map lookup                                                                                                                        |
+| `worker/ors-proxy.js`             | Reference Cloudflare Worker in front of OpenRouteService                                                                                                                         |
+| `tests/`                          | `node:test` unit tests and an end-to-end navigation smoke test                                                                                                                   |
 
 ## Run locally
 
@@ -57,11 +63,11 @@ remembered. Topographic tiles come through the Worker (`/tiles/{z}/{x}/{y}.png`)
 so the NLS API key stays server side. NLS tiles stop at zoom 16; closer views
 scale them up, so the default navigation zoom on that map is 16 (street: 17).
 
-**Offline:** plan a route, open the menu and tap *Save map for this route*. The
+**Offline:** plan a route, open the menu and tap _Save map for this route_. The
 app downloads Maastokartta tiles in a corridor around the route (about 5 km
 wide at overview zooms, 1.5 km at zooms 15-16, roughly 30 KB per tile) into
 Cache Storage (`rideflow-offline-v1`) together with the route itself. Without
-signal, open the app, tap *Load saved route* and *Navigate*: the map comes from
+signal, open the app, tap _Load saved route_ and _Navigate_: the map comes from
 the saved tiles and guidance runs from the saved route. Rerouting and address
 search need signal; if you leave the route offline the app tells you to follow
 the highlighted route back. The saved route is used only when routing cannot be
@@ -87,7 +93,7 @@ the road you are on, or a grey "-" when it is unknown. Limits are OSM
 `maxspeed` tags: when navigation starts the app asks the Worker (`POST
 /maxspeed`, which queries the public Overpass API) for the roads along the
 route, matches them to the route once, and then just looks up your distance
-along the route, so it works offline. *Save map for this route* stores the
+along the route, so it works offline. _Save map for this route_ stores the
 limits with the route. Roads without a `maxspeed` tag show "-" (a gap shorter
 than 250 m keeps the previous limit). Seasonal and variable limits are not
 handled.

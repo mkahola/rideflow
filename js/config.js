@@ -1,0 +1,69 @@
+// App configuration: endpoints, base maps, storage keys and tuning constants.
+export const ORS_PROXY = "https://ors-proxy.mika-kahola.workers.dev";
+// Two base maps. Street: OpenStreetMap. Topographic: the National Land Survey
+// of Finland's Maastokartta, served through the Worker (which holds the API
+// key). The open NLS tiles stop at zoom 16; closer views scale those tiles up.
+export const BASE_MAPS = {
+  street: {
+    label: "Street map",
+    url: "https://tile.openstreetmap.de/{z}/{x}/{y}.png",
+    options: { maxZoom: 19, attribution: "© OpenStreetMap contributors" },
+    navMinZoom: 17,
+  },
+  topo: {
+    label: "Maastokartta",
+    url: `${ORS_PROXY}/tiles/{z}/{x}/{y}.png`,
+    options: {
+      maxZoom: 19,
+      maxNativeZoom: 16,
+      crossOrigin: "anonymous", // the Worker only answers requests with an Origin
+      attribution: "Maastokartta © Maanmittauslaitos (NLS Finland)",
+    },
+    navMinZoom: 16,
+  },
+  // The street map as a tilted 3D view (MapLibre + OpenFreeMap, see
+  // js/map3d.js). The flat street map shows while it loads and if it cannot.
+  street3d: {
+    label: "Street map 3D",
+    three: true,
+    navMinZoom: 19,
+  },
+};
+export const MAP_KEY = "rideflow-basemap";
+export const REROUTE_AFTER_FIXES = 5;
+export const REROUTE_COOLDOWN_MS = 20000;
+export const ARRIVAL_M = 30;
+export const TURN_BANNER_M = 500; // the turn instruction box shows this close to a turn
+export const TURN_ZOOM_DELTA = 1; // zoom in this many levels near a turn (capped at 19)
+export const IDLE_ZOOM = 16; // default zoom when not navigating
+export const ZOOM_KEY = "kafferacer-zoom";
+export const PROMPT_LANG_KEY = "rideflow-prompt-lang",
+  PROMPT_OPTIONS = ["en", "fi", "en-rally", "fi-rally"];
+export const ROUTE_OPTS_KEY = "rideflow-route-options";
+export const OVERPASS_DIRECT = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+  "https://overpass.openstreetmap.fr/api/interpreter",
+  //  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
+export const FUEL_MIN_ZOOM = 11,
+  FUEL_MAX_SHOWN = 150,
+  FUEL_LOGOS = {
+    seo: "./assets/fuel-seo.jpg",
+    neste: "./assets/fuel-neste.png",
+    st1: "./assets/fuel-st1.png",
+    abc: "./assets/fuel-abc.svg",
+    teboil: "./assets/fuel-teboil.png",
+    other: "./assets/fuel-station.svg",
+  },
+  FUEL_BRAND_NAMES = {
+    seo: "SEO",
+    neste: "Neste",
+    st1: "ST1",
+    abc: "ABC",
+    teboil: "Teboil",
+  };
+export const IDLE_LIMIT_NEAR_M = 30,
+  IDLE_LIMIT_REFRESH_M = 400,
+  IDLE_LIMIT_RETRY_MS = 30000;

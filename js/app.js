@@ -15,23 +15,19 @@ import {
   overpassSpeedQuery,
   waysFromOverpass,
   navPrompt,
-  normalizePromptLang,
   offsetCoordinate,
   routeStopsForReroute,
   sampleGpxPoints,
   tidyGpxSteps,
   snapToRoute,
-  speechLocale,
   speedLimitAt,
   inFinland,
   limitNearPoint,
   overpassCameraQuery,
   streetViewUrl,
-  overpassFuelQuery,
   paceNotes,
   paceNoteText,
   paceAlert,
-  fuelFromOverpass,
   parseMaxspeed,
   camerasFromOverpass,
   placeCamerasOnRoute,
@@ -53,10 +49,28 @@ import {
   readSavedRoute,
   writeSavedRoute,
 } from "./offline.js";
-import { createIntercom } from "./intercom.js";
+import {
+  ARRIVAL_M,
+  BASE_MAPS,
+  IDLE_LIMIT_NEAR_M,
+  IDLE_LIMIT_REFRESH_M,
+  IDLE_LIMIT_RETRY_MS,
+  IDLE_ZOOM,
+  MAP_KEY,
+  ORS_PROXY,
+  OVERPASS_DIRECT,
+  REROUTE_AFTER_FIXES,
+  REROUTE_COOLDOWN_MS,
+  ROUTE_OPTS_KEY,
+  TURN_BANNER_M,
+  TURN_ZOOM_DELTA,
+} from "./config.js";
+import { $, esc, notify } from "./dom.js";
+import { createZoomMemory } from "./zoom.js";
+import { createSpeech } from "./speech.js";
+import { createFuelStations, fuelTitle } from "./fuel.js";
 import { initInstallPrompt, isStandalone } from "./install.js";
 import { ATTRIBUTION as MAP3D_ATTRIBUTION, createView3D } from "./map3d.js";
-const $ = (s) => document.querySelector(s);
 const NAV_START_LABEL = '<span style="font-size:15px">➤</span>Navigate',
   NAV_STOP_LABEL = '<span style="font-size:15px">■</span>Stop navigation';
 // The Navigate button doubles as the stop button while a ride is on.
@@ -130,36 +144,14 @@ let cameras = null,
   cameraLoad = 0,
   cameraLayer = null,
   cameraFired = new Map();
-const REROUTE_AFTER_FIXES = 5;
-const REROUTE_COOLDOWN_MS = 20000;
-const ARRIVAL_M = 30;
-const TURN_BANNER_M = 500; // the turn instruction box shows this close to a turn
 // Default navigation zoom comes from the base map, see navMinZoom().
 // Zoom change while approaching a turn: 0 = keep the zoom steady,
 // -1 = zoom out one level, +1 = zoom in one level.
-const TURN_ZOOM_DELTA = 1; // zoom in this many levels near a turn (capped at 19)
-const IDLE_ZOOM = 16; // default zoom when not navigating
 // The zoom the rider chose is remembered per map: "idle" when standing or
 // viewing, "nav" while navigating or moving in idle mode.
-const ZOOM_KEY = "kafferacer-zoom";
-let zoomMemory = {};
-try {
-  zoomMemory = JSON.parse(localStorage.getItem(ZOOM_KEY) || "{}") || {};
-} catch {}
-const rememberedZoom = (kind) => {
-  const z = Number(zoomMemory[baseMap]?.[kind]);
-  return Number.isFinite(z) && z >= 1 && z <= 19 ? z : null;
-};
-function rememberZoom(kind, zoom) {
-  if (!Number.isFinite(zoom)) return;
-  zoomMemory[baseMap] = {
-    ...zoomMemory[baseMap],
-    [kind]: Math.min(19, Math.max(1, Math.round(zoom * 100) / 100)),
-  };
-  try {
-    localStorage.setItem(ZOOM_KEY, JSON.stringify(zoomMemory));
-  } catch {}
-}
+const zoomMemory = createZoomMemory(() => baseMap),
+  rememberedZoom = zoomMemory.get,
+  rememberZoom = zoomMemory.set;
 // A zoom counts as the rider's own only right after they touched the map or
 // its buttons; fitting a route or following the rider is not remembered.
 let mapTouchedAt = 0;
@@ -230,37 +222,6 @@ map.on("zoomend", () => {
   navZoomedStep = -1;
   if (byRider) rememberZoom("nav", zoom);
 });
-const ORS_PROXY = "https://ors-proxy.mika-kahola.workers.dev";
-// Two base maps. Street: OpenStreetMap. Topographic: the National Land Survey
-// of Finland's Maastokartta, served through the Worker (which holds the API
-// key). The open NLS tiles stop at zoom 16; closer views scale those tiles up.
-const BASE_MAPS = {
-  street: {
-    label: "Street map",
-    url: "https://tile.openstreetmap.de/{z}/{x}/{y}.png",
-    options: { maxZoom: 19, attribution: "© OpenStreetMap contributors" },
-    navMinZoom: 17,
-  },
-  topo: {
-    label: "Maastokartta",
-    url: `${ORS_PROXY}/tiles/{z}/{x}/{y}.png`,
-    options: {
-      maxZoom: 19,
-      maxNativeZoom: 16,
-      crossOrigin: "anonymous", // the Worker only answers requests with an Origin
-      attribution: "Maastokartta © Maanmittauslaitos (NLS Finland)",
-    },
-    navMinZoom: 16,
-  },
-  // The street map as a tilted 3D view (MapLibre + OpenFreeMap, see
-  // js/map3d.js). The flat street map shows while it loads and if it cannot.
-  street3d: {
-    label: "Street map 3D",
-    three: true,
-    navMinZoom: 19,
-  },
-};
-const MAP_KEY = "rideflow-basemap";
 let baseMap = "street";
 try {
   const saved = localStorage.getItem(MAP_KEY);
@@ -290,7 +251,7 @@ const view3d = createView3D({
       return { lat: at.lat, lng: at.lng, dir: window.navArrowDirection ?? 0 };
     },
     onClick: (latlng) => map.fire("click", { latlng }),
-    onStationClick: (id) => askFuelStation(fuelStations.get(id)),
+    onStationClick: (id) => fuel.ask(fuel.get(id)),
     onUserDrag: () => map.fire("dragstart"),
     onStopMove: (i, lat, lng) => moveStop(i, { lat, lng }),
     onStopSelect: (on) => setStopEditing(on),
@@ -417,22 +378,6 @@ window.addEventListener(
   () => setTimeout(() => scheduleMapResize({ force: true }), 250),
   { passive: true },
 );
-function esc(s) {
-  return String(s).replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
-      ],
-  );
-}
-function notify(s) {
-  let t = $("#toast");
-  t.textContent = s;
-  t.classList.add("show");
-  clearTimeout(window.toastTimer);
-  window.toastTimer = setTimeout(() => t.classList.remove("show"), 2500);
-}
 function pin(n) {
   return L.divIcon({
     className: "",
@@ -649,35 +594,21 @@ map.on("popupopen", (e) => {
 
 // Prompt language, remembered between visits: "en", "fi", or with rally style
 // pace notes ("150, left 4 tightens, into right 2") "en-rally" / "fi-rally".
-const PROMPT_LANG_KEY = "rideflow-prompt-lang",
-  PROMPT_OPTIONS = ["en", "fi", "en-rally", "fi-rally"];
-let promptOption = "en",
-  promptLang = "en",
-  rallyNotes = false;
-function setPromptOption(option) {
-  promptOption = PROMPT_OPTIONS.includes(option) ? option : "en";
-  promptLang = normalizePromptLang(promptOption.slice(0, 2));
-  rallyNotes = promptOption.endsWith("-rally");
-}
-try {
-  setPromptOption(localStorage.getItem(PROMPT_LANG_KEY));
-} catch {}
+const speech = createSpeech({ isMuted: () => navMuted });
 const promptLangSelect = $("#promptLang");
 if (promptLangSelect) {
-  promptLangSelect.value = promptOption;
+  promptLangSelect.value = speech.option;
   promptLangSelect.addEventListener("change", () => {
     if (editingLocked()) {
-      promptLangSelect.value = promptOption;
-      return notify(navPrompt("langLocked", promptLang));
+      promptLangSelect.value = speech.option;
+      return notify(navPrompt("langLocked", speech.lang));
     }
-    const before = promptLang;
-    setPromptOption(promptLangSelect.value);
-    try {
-      localStorage.setItem(PROMPT_LANG_KEY, promptOption);
-    } catch {}
-    notify(navPrompt("langChanged", promptLang));
+    const before = speech.lang;
+    speech.setOption(promptLangSelect.value);
+    speech.save();
+    notify(navPrompt("langChanged", speech.lang));
     // The route text (turn instructions) only depends on the language.
-    if (stops.length > 1 && promptLang !== before)
+    if (stops.length > 1 && speech.lang !== before)
       scheduleRouteBuild({ fit: false });
   });
 }
@@ -686,19 +617,18 @@ let paceList = [],
 // Read at every navigation fix. Turn instructions and camera warnings have
 // priority: a pace note never interrupts speech and stays quiet near a turn.
 function updatePaceNotes(along, speedMs) {
-  if (!rallyNotes || along == null || !paceList.length) return;
+  if (!speech.rally || along == null || !paceList.length) return;
   const maneuvers = navSteps
     .filter((st) => TURN_TYPES.includes(st.type))
     .map((st) => st._startMeters);
   const hit = paceAlert(paceList, along, speedMs, paceFired, maneuvers);
   if (!hit) return;
   if ("speechSynthesis" in window && speechSynthesis.speaking) return;
-  const text = paceNoteText(hit.note, hit.distance, promptLang);
-  if (text) speak(text, { radio: true });
+  const text = paceNoteText(hit.note, hit.distance, speech.lang);
+  if (text) speech.speak(text, { radio: true });
 }
 
 // Route options (ORS avoid_features), remembered between visits.
-const ROUTE_OPTS_KEY = "rideflow-route-options";
 const routeOptions = { highways: false, tollways: false, ferries: false };
 try {
   Object.assign(
@@ -1370,7 +1300,7 @@ async function requestRoute(stopList) {
   const body = {
     coordinates: stopList.map((s) => [s.lon, s.lat]),
     instructions: true,
-    language: promptLang,
+    language: speech.lang,
     units: "km",
     geometry_simplify: true,
   };
@@ -1623,7 +1553,7 @@ async function saveOfflineMap() {
     name: `${stops[0].name} → ${stops.at(-1).name}`,
     stops: stops.map(({ name, lat, lon, type }) => ({ name, lat, lon, type })),
     routeData,
-    promptLang,
+    promptLang: speech.lang,
   };
   let result = null;
   try {
@@ -1729,7 +1659,7 @@ setInterval(checkProxy, PROXY_CHECK_MS).unref?.();
 refreshOfflineState();
 // One button starts and stops navigation.
 $("#navigateBtn").onclick = () => {
-  intercom.unlock(); // a tap is needed before the browser plays any sound
+  speech.intercom.unlock(); // a tap is needed before the browser plays any sound
   if (navActive || navStarting) {
     closePlanner();
     return endRide();
@@ -1803,9 +1733,6 @@ $(".hint").onclick = hideTip;
 // shows the limit of the road the rider is on. A new request is only made when
 // the road is not in what is already known, which is after moving about 30 m
 // off it, or after 400 m; failed requests wait 30 s.
-const IDLE_LIMIT_NEAR_M = 30,
-  IDLE_LIMIT_REFRESH_M = 400,
-  IDLE_LIMIT_RETRY_MS = 30000;
 const IDLE_CAMERA_RADIUS_M = 3000,
   IDLE_CAMERA_REFRESH_M = 1500;
 let idleCameraAt = null,
@@ -2004,50 +1931,6 @@ $("#locBtn").onclick = async () => {
   }
 };
 startLiveLocation();
-const intercom = createIntercom();
-// Turn instructions are spoken only with the normal prompts; the rally ones
-// leave turns to the banner at the top and speak just the pace notes.
-function speakTurn(text) {
-  if (!rallyNotes) speak(text);
-}
-// { radio: true } plays the pace note over the rally car intercom.
-function speak(text, { radio = false } = {}) {
-  if (navMuted || !("speechSynthesis" in window)) return;
-  speechSynthesis.cancel();
-  intercom.close();
-  const locale = speechLocale(promptLang);
-  let u = new SpeechSynthesisUtterance(text);
-  u.lang = locale;
-  if (typeof speechSynthesis.getVoices === "function") {
-    const langPrefix = locale.slice(0, 2).toLowerCase();
-    const voices = speechSynthesis.getVoices() || [];
-    const match =
-      voices.find(
-        (v) => String(v.lang || "").toLowerCase() === locale.toLowerCase(),
-      ) ||
-      voices.find((v) =>
-        String(v.lang || "")
-          .toLowerCase()
-          .startsWith(langPrefix),
-      );
-    if (match) u.voice = match;
-  }
-  u.rate = 1.02;
-  u.volume = 1;
-  if (radio) {
-    // A co-driver reads fast, a touch low, straight into the mic.
-    u.rate = 1.12;
-    u.pitch = 0.9;
-    const stop = () => intercom.close();
-    u.onend = u.onerror = stop;
-    const delay = intercom.open();
-    // Never leave the static running if the voice never starts or ends.
-    setTimeout(stop, 15000 + delay);
-    setTimeout(() => speechSynthesis.speak(u), delay);
-    return;
-  }
-  speechSynthesis.speak(u);
-}
 function startNavigationMode() {
   if (!routeData || !navSteps.length)
     return notify("Build a route before navigating.");
@@ -2077,11 +1960,11 @@ function startNavigationMode() {
   showDistanceLeft(null);
   $("#mapstatus").textContent = "· NAVIGATION ACTIVE";
   $("#navigateBtn").innerHTML = NAV_STOP_LABEL;
-  speakTurn(
+  speech.speakTurn(
     navPrompt(
       "navStarted",
-      promptLang,
-      turnInstruction(navSteps[0], promptLang),
+      speech.lang,
+      turnInstruction(navSteps[0], speech.lang),
     ),
   );
   if (navWatchId !== null) navigator.geolocation.clearWatch(navWatchId);
@@ -2250,161 +2133,19 @@ function renderCameraIcons() {
     ),
   ).addTo(map);
 }
-// ---- Fuel stations ----------------------------------------------------------
-// Fetched from Overpass for the area on screen (plus a margin) and drawn with
-// the brand's logo; every other station gets the generic fuel station sign.
-const FUEL_MIN_ZOOM = 11,
-  FUEL_MAX_SHOWN = 150,
-  FUEL_LOGOS = {
-    seo: "./assets/fuel-seo.jpg",
-    neste: "./assets/fuel-neste.png",
-    st1: "./assets/fuel-st1.png",
-    abc: "./assets/fuel-abc.svg",
-    teboil: "./assets/fuel-teboil.png",
-    other: "./assets/fuel-station.svg",
+// Tapping a fuel station drops any ride and routes there from the rider.
+const fuel = createFuelStations({
+  map,
+  view3d,
+  isNavigating: () => navActive || navStarting,
+  navigateTo(f) {
+    speech.intercom.unlock(); // a tap is needed before the browser plays any sound
+    endRide(false);
+    stops.push({ name: fuelTitle(f), lat: f.lat, lon: f.lon, type: "end" });
+    draw(false);
+    $("#navigateBtn").onclick();
   },
-  FUEL_BRAND_NAMES = {
-    seo: "SEO",
-    neste: "Neste",
-    st1: "ST1",
-    abc: "ABC",
-    teboil: "Teboil",
-  };
-const fuelStations = new Map();
-let fuelLayer = null,
-  fuelKey = "",
-  fuelFetched = null,
-  fuelBusy = false,
-  fuelFailedAt = 0;
-function fuelTitle(f) {
-  const brand = FUEL_BRAND_NAMES[f.brand];
-  return f.name || (brand ? `${brand} fuel station` : "Fuel station");
-}
-function fuelHtml(f) {
-  return `<img src="${FUEL_LOGOS[f.brand] || FUEL_LOGOS.other}" width="34" height="34" alt="" draggable="false">`;
-}
-function renderFuelStations() {
-  const b = map.getBounds().pad(0.2),
-    list = [];
-  for (const f of fuelStations.values())
-    if (b.contains([f.lat, f.lon])) list.push(f);
-  const shown = list.slice(0, FUEL_MAX_SHOWN),
-    key = shown.map((f) => f.id).join();
-  if (key === fuelKey) return;
-  fuelKey = key;
-  if (fuelLayer) {
-    map.removeLayer(fuelLayer);
-    fuelLayer = null;
-  }
-  view3d.setStations(
-    shown.map((f) => ({
-      id: f.id,
-      lat: f.lat,
-      lon: f.lon,
-      title: fuelTitle(f),
-      html: fuelHtml(f),
-    })),
-  );
-  if (!shown.length) return;
-  fuelLayer = L.layerGroup(
-    shown.map((f) =>
-      L.marker([f.lat, f.lon], {
-        icon: L.divIcon({
-          className: "fuel-pin",
-          html: fuelHtml(f),
-          iconSize: [34, 34],
-          iconAnchor: [17, 17],
-        }),
-        zIndexOffset: 200,
-        keyboard: false,
-      })
-        .bindTooltip(fuelTitle(f))
-        .on("click", () => askFuelStation(f)),
-    ),
-  ).addTo(map);
-}
-// Tapping a station asks whether to navigate there. Any ride or route in
-// progress is dropped and a new route is calculated from where the rider is.
-let fuelChoice = null;
-function askFuelStation(f) {
-  const dialog = $("#fuelDialog");
-  if (!f || !dialog?.showModal) return;
-  fuelChoice = f;
-  $("#fuelName").textContent = fuelTitle(f);
-  const note = $("#fuelNote");
-  note.hidden = !(navActive || navStarting);
-  note.textContent =
-    "The current navigation will be replaced by a route to this station.";
-  dialog.showModal();
-}
-function navigateToStation(f) {
-  $("#fuelDialog").close?.();
-  if (!f) return;
-  intercom.unlock(); // a tap is needed before the browser plays any sound
-  // Drops the ride (if any) and its route; the start is the live location.
-  endRide(false);
-  stops.push({
-    name: fuelTitle(f),
-    lat: f.lat,
-    lon: f.lon,
-    type: "end",
-  });
-  draw(false);
-  $("#navigateBtn").onclick();
-}
-$("#fuelCancel").onclick = () => $("#fuelDialog").close?.();
-$("#fuelGo").onclick = () => navigateToStation(fuelChoice);
-async function fetchFuelStations(bounds) {
-  const body = `data=${encodeURIComponent(
-    overpassFuelQuery({
-      south: bounds.getSouth(),
-      west: bounds.getWest(),
-      north: bounds.getNorth(),
-      east: bounds.getEast(),
-    }),
-  )}`;
-  for (const endpoint of OVERPASS_DIRECT) {
-    try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body,
-      });
-      if (!res.ok) continue;
-      const data = JSON.parse(await res.text());
-      if (data.remark && !(data.elements || []).length) continue;
-      return fuelFromOverpass(data);
-    } catch {}
-  }
-  throw Error("Fuel stations unavailable");
-}
-async function updateFuelStations() {
-  if (map.getZoom() < FUEL_MIN_ZOOM) {
-    fuelKey = "";
-    if (fuelLayer) map.removeLayer(fuelLayer);
-    fuelLayer = null;
-    view3d.setStations([]);
-    return;
-  }
-  renderFuelStations();
-  const view = map.getBounds();
-  if (fuelBusy || Date.now() - fuelFailedAt < IDLE_LIMIT_RETRY_MS) return;
-  if (fuelFetched?.contains(view)) return;
-  fuelBusy = true;
-  const want = view.pad(0.5);
-  try {
-    for (const f of await fetchFuelStations(want)) fuelStations.set(f.id, f);
-    fuelFetched = want;
-    fuelFailedAt = 0;
-    renderFuelStations();
-  } catch {
-    fuelFailedAt = Date.now();
-  } finally {
-    fuelBusy = false;
-  }
-}
-map.on("moveend zoomend", updateFuelStations);
-setTimeout(updateFuelStations, 800);
+});
 
 // Distance to the finish in km, in the box next to the speed (navigation only).
 // and the estimated time of arrival under it.
@@ -2441,7 +2182,9 @@ function updateCameraWarnings(along) {
 }
 function showCameraAlerts(events, active) {
   for (const e of events)
-    speak(navPrompt("cameraSpeech", promptLang, e.step, e.camera.limit));
+    speech.speak(
+      navPrompt("cameraSpeech", speech.lang, e.step, e.camera.limit),
+    );
   const box = $("#cameraBox"),
     text = $("#cameraText");
   if (!box || !text) return;
@@ -2449,7 +2192,7 @@ function showCameraAlerts(events, active) {
   if (active)
     text.textContent = navPrompt(
       "cameraBox",
-      promptLang,
+      speech.lang,
       active.remaining,
       active.camera.limit,
     );
@@ -2522,13 +2265,6 @@ async function loadCameras() {
 // Roads with speed limits near a polyline. First through the Worker; when that
 // fails (Overpass often refuses requests from shared cloud addresses) the
 // phone asks the public Overpass servers itself.
-const OVERPASS_DIRECT = [
-  "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter",
-  "https://overpass.private.coffee/api/interpreter",
-  "https://overpass.openstreetmap.fr/api/interpreter",
-  //  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-];
 async function fetchSpeedWays(points) {
   let viaWorker = "";
   try {
@@ -2870,12 +2606,12 @@ function onNavPosition(pos) {
   }
   if (!offRouteActive && offRouteFixes >= 3) {
     offRouteActive = true;
-    speak(navPrompt("offRouteSpeech", promptLang));
-    notify(navPrompt("offRouteToast", promptLang));
+    speech.speak(navPrompt("offRouteSpeech", speech.lang));
+    notify(navPrompt("offRouteToast", speech.lang));
   } else if (offRouteActive && onRouteFixes >= 2) {
     offRouteActive = false;
     offRouteFixes = 0;
-    speak(navPrompt("backOnRouteSpeech", promptLang));
+    speech.speak(navPrompt("backOnRouteSpeech", speech.lang));
   }
   if (
     offRouteActive &&
@@ -2912,9 +2648,12 @@ function onNavPosition(pos) {
       arrived = true;
       $("#navBanner").hidden = false;
       $("#navArrow").textContent = "🏁";
-      $("#navInstruction").textContent = navPrompt("arrivedBanner", promptLang);
-      $("#navDistance").textContent = navPrompt("arrivedSub", promptLang);
-      speak(navPrompt("arrivedSpeech", promptLang));
+      $("#navInstruction").textContent = navPrompt(
+        "arrivedBanner",
+        speech.lang,
+      );
+      $("#navDistance").textContent = navPrompt("arrivedSub", speech.lang);
+      speech.speak(navPrompt("arrivedSpeech", speech.lang));
       arrivalTimer = setTimeout(() => {
         arrivalTimer = null;
         if (navActive && arrived) endRide();
@@ -3020,14 +2759,14 @@ function onNavPosition(pos) {
     if (!$("#sidebar").classList.contains("menu-hidden"))
       active.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
-  const spokenTurnText = turnStep ? turnInstruction(turnStep, promptLang) : "";
+  const spokenTurnText = turnStep ? turnInstruction(turnStep, speech.lang) : "";
   $("#navArrow").textContent = turnStep ? getTurnArrow(turnStep.type) : "↑";
   $("#navInstruction").textContent = turnStep
     ? spokenTurnText
-    : navPrompt("continueRoute", promptLang);
+    : navPrompt("continueRoute", speech.lang);
   $("#navDistance").textContent = turnStep
-    ? navPrompt("distanceToTurn", promptLang, remaining)
-    : navPrompt("noMoreTurns", promptLang);
+    ? navPrompt("distanceToTurn", speech.lang, remaining)
+    : navPrompt("noMoreTurns", speech.lang);
   // The box is only up within TURN_BANNER_M of a turn (or when off the route)
   // and goes away once the turn is behind.
   $("#navBanner").hidden = !(
@@ -3037,14 +2776,14 @@ function onNavPosition(pos) {
   const band = turnStep ? distanceBand(remaining) : "none";
   if (lastSpokenStep !== turnIndex || lastSpokenBand !== band) {
     if (turnStep && band !== "far")
-      speakTurn(bandPhrase(band, promptLang) + ", " + spokenTurnText);
+      speech.speakTurn(bandPhrase(band, speech.lang) + ", " + spokenTurnText);
     lastSpokenStep = turnIndex;
     lastSpokenBand = band;
   }
   if (offRouteActive)
     $("#navDistance").textContent = navPrompt(
       "offRouteBanner",
-      promptLang,
+      speech.lang,
       best.distance,
       remaining,
       Boolean(turnStep),
@@ -3077,14 +2816,14 @@ async function rerouteFrom(lat, lon) {
   lastRerouteAt = Date.now();
   if (navigator.onLine === false) {
     // No signal: a new route is impossible, so say how to get back instead.
-    notify(navPrompt("offlineNoReroute", promptLang));
-    speak(navPrompt("offlineNoReroute", promptLang));
+    notify(navPrompt("offlineNoReroute", speech.lang));
+    speech.speak(navPrompt("offlineNoReroute", speech.lang));
     return;
   }
   rerouting = true;
   const previous = routeData;
-  notify(navPrompt("rerouteToast", promptLang));
-  speak(navPrompt("rerouteSpeech", promptLang));
+  notify(navPrompt("rerouteToast", speech.lang));
+  speech.speak(navPrompt("rerouteSpeech", speech.lang));
   try {
     const here = {
       name: "My location",
@@ -3111,12 +2850,12 @@ async function rerouteFrom(lat, lon) {
     loadCameras();
     draw(false);
     prepareNavProgress();
-    speak(navPrompt("newRouteSpeech", promptLang));
-    notify(navPrompt("newRouteToast", promptLang));
+    speech.speak(navPrompt("newRouteSpeech", speech.lang));
+    notify(navPrompt("newRouteToast", speech.lang));
   } catch (e) {
     notify(
       e instanceof TypeError
-        ? navPrompt("offlineNoReroute", promptLang)
+        ? navPrompt("offlineNoReroute", speech.lang)
         : "Reroute failed · " + e.message,
     );
   } finally {
@@ -3181,7 +2920,7 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   // A finished ride leaves no track behind; the location keeps updating.
   if (finishedRide) clearRoute(true);
   startLiveLocation();
-  if (showToast) notify(navPrompt("navEnded", promptLang));
+  if (showToast) notify(navPrompt("navEnded", speech.lang));
 }
 // A ride is over (finish reached or the rider stopped navigation):
 // no track and no waypoints are left, and the map returns to the rider.
@@ -3220,10 +2959,10 @@ $("#voiceBtn").onclick = () => {
     : "Mute voice prompts";
   if (navMuted && "speechSynthesis" in window) speechSynthesis.cancel();
   else if (navActive)
-    speakTurn(
+    speech.speakTurn(
       navSteps[navIndex]
-        ? turnInstruction(navSteps[navIndex], promptLang)
-        : navPrompt("voiceOn", promptLang),
+        ? turnInstruction(navSteps[navIndex], speech.lang)
+        : navPrompt("voiceOn", speech.lang),
     );
 };
 function setDark(on) {

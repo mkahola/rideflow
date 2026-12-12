@@ -423,10 +423,10 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
     "speed limit sign before the turn",
   );
   // Default navigation zoom is 17. Within 150 m of a turn the camera zooms in
-  // by TURN_ZOOM_DELTA (read from app.js), capped at zoom 19.
+  // by TURN_ZOOM_DELTA (read from config.js), capped at zoom 19.
   const turnDelta = Number(
     /const TURN_ZOOM_DELTA = (\d+)/.exec(
-      readFileSync(new URL("../js/app.js", import.meta.url), "utf8"),
+      readFileSync(new URL("../js/config.js", import.meta.url), "utf8"),
     )[1],
   );
   const turnZoom = Math.min(17 + turnDelta, 19);
@@ -683,7 +683,7 @@ test("tip: hides after 3 s above 5 km/h, or when clicked; idle zoom 17 with the 
   mapCalls.setView.length = 0;
   await getEl("#locBtn").onclick();
   const idleZoom = +/const IDLE_ZOOM = (\d+)/.exec(
-    readFileSync(new URL("../js/app.js", import.meta.url), "utf8"),
+    readFileSync(new URL("../js/config.js", import.meta.url), "utf8"),
   )[1];
   assert.equal(mapCalls.setView.at(-1)?.z, idleZoom, "idle zoom");
 });
