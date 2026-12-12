@@ -289,6 +289,7 @@ const view3d = createView3D({
       return { lat: at.lat, lng: at.lng, dir: window.navArrowDirection ?? 0 };
     },
     onClick: (latlng) => map.fire("click", { latlng }),
+    onStationClick: (id) => askFuelStation(fuelStations.get(id)),
     onUserDrag: () => map.fire("dragstart"),
     onStopMove: (i, lat, lng) => moveStop(i, { lat, lng }),
     onStopSelect: (on) => setStopEditing(on),
@@ -2274,6 +2275,7 @@ function renderFuelStations() {
   }
   view3d.setStations(
     shown.map((f) => ({
+      id: f.id,
       lat: f.lat,
       lon: f.lon,
       title: fuelTitle(f),
@@ -2292,10 +2294,43 @@ function renderFuelStations() {
         }),
         zIndexOffset: 200,
         keyboard: false,
-      }).bindTooltip(fuelTitle(f)),
+      })
+        .bindTooltip(fuelTitle(f))
+        .on("click", () => askFuelStation(f)),
     ),
   ).addTo(map);
 }
+// Tapping a station asks whether to navigate there. Any ride or route in
+// progress is dropped and a new route is calculated from where the rider is.
+let fuelChoice = null;
+function askFuelStation(f) {
+  const dialog = $("#fuelDialog");
+  if (!f || !dialog?.showModal) return;
+  fuelChoice = f;
+  $("#fuelName").textContent = fuelTitle(f);
+  const note = $("#fuelNote");
+  note.hidden = !(navActive || navStarting);
+  note.textContent =
+    "The current navigation will be replaced by a route to this station.";
+  dialog.showModal();
+}
+function navigateToStation(f) {
+  $("#fuelDialog").close?.();
+  if (!f) return;
+  intercom.unlock(); // a tap is needed before the browser plays any sound
+  // Drops the ride (if any) and its route; the start is the live location.
+  endRide(false);
+  stops.push({
+    name: fuelTitle(f),
+    lat: f.lat,
+    lon: f.lon,
+    type: "end",
+  });
+  draw(false);
+  $("#navigateBtn").onclick();
+}
+$("#fuelCancel").onclick = () => $("#fuelDialog").close?.();
+$("#fuelGo").onclick = () => navigateToStation(fuelChoice);
 async function fetchFuelStations(bounds) {
   const body = `data=${encodeURIComponent(
     overpassFuelQuery({

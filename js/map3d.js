@@ -484,7 +484,10 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       el.className = "fuel-pin cam3d";
       el.title = c.title || "Fuel station";
       el.innerHTML = c.html || "";
-      el.addEventListener("click", (ev) => ev.stopPropagation());
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        hooks.onStationClick?.(c.id);
+      });
       stationMarkers.push(
         new gl.Marker({
           element: el,

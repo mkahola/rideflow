@@ -348,6 +348,15 @@
           </button>
         </form>
       </dialog>
+      <dialog id="fuelDialog" class="gpxdialog fueldialog">
+        <label>FUEL STATION</label>
+        <div class="fuelname" id="fuelName"></div>
+        <div class="fuelnote" id="fuelNote" hidden></div>
+        <div class="gpxbtns">
+          <button class="btn" id="fuelCancel" type="button">Cancel</button>
+          <button class="btn save" id="fuelGo" type="button">Navigate</button>
+        </div>
+      </dialog>
       <dialog id="gpxDialog" class="gpxdialog">
         <form method="dialog" id="gpxForm">
           <label for="gpxName">File name</label>

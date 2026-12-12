@@ -1645,3 +1645,14 @@ body.navigation-active .mutebtn {
 .leaflet-right {
   right: env(safe-area-inset-right, 0px);
 }
+
+/* Fuel station: "navigate here?" dialog */
+.fuelname {
+  font: 700 17px "DM Sans";
+  margin-bottom: 8px;
+}
+.fuelnote {
+  font: 400 12px/1.4 "DM Sans";
+  color: var(--muted);
+  margin-bottom: 10px;
+}

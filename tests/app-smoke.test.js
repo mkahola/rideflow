@@ -37,6 +37,12 @@ class El {
   }
   setAttribute() {}
   focus() {}
+  showModal() {
+    this.open = true;
+  }
+  close() {
+    this.open = false;
+  }
   click() {}
   scrollIntoView() {}
   closest() {
@@ -185,7 +191,7 @@ const mapObj = new Proxy(
     getBounds: () => {
       const b = {
         pad: () => b,
-        contains: () => false,
+        contains: () => true,
         getSouth: () => 60,
         getWest: () => 24,
         getNorth: () => 61,
@@ -196,22 +202,26 @@ const mapObj = new Proxy(
   },
   { get: (t, p) => (p in t ? t[p] : () => mapObj) },
 );
-const marker = () => {
-  let ll = { lat: 0, lng: 0 };
+const createdMarkers = [];
+const marker = (at) => {
+  let ll = Array.isArray(at) ? { lat: at[0], lng: at[1] } : { lat: 0, lng: 0 };
   const m = {
+    handlers: {},
     addTo: () => m,
     bindPopup: () => m,
     bindTooltip: () => m,
-    on: () => m,
+    on: (type, fn) => ((m.handlers[type] = fn), m),
     getLatLng: () => ll,
     setLatLng: (v) => (
       (ll = Array.isArray(v) ? { lat: v[0], lng: v[1] } : v),
       m
     ),
   };
+  createdMarkers.push(m);
   return m;
 };
 globalThis.L = {
+  layerGroup: (markers) => ({ markers, addTo: () => ({}) }),
   map: () => mapObj,
   control: { zoom: () => ({ addTo: () => {} }) },
   tileLayer: (url, options) => {
@@ -286,6 +296,28 @@ function fakeRoute(coords, language = "en") {
   };
 }
 globalThis.fetch = async (url, opts) => {
+  if (String(url).includes("overpass")) {
+    const wantsFuel = decodeURIComponent(String(opts?.body)).includes("fuel");
+    const body = JSON.stringify({
+      elements: wantsFuel
+        ? [
+            {
+              type: "node",
+              id: 7,
+              lat: 60.0,
+              lon: 24.04,
+              tags: { brand: "Neste" },
+            },
+          ]
+        : [],
+    });
+    return {
+      ok: true,
+      status: 200,
+      text: async () => body,
+      json: async () => JSON.parse(body),
+    };
+  }
   if (String(url).endsWith("/cameras"))
     return { ok: true, status: 200, json: async () => ({ cameras: [] }) };
   if (String(url).endsWith("/maxspeed"))
@@ -558,6 +590,44 @@ test("rally prompts: turn instructions stay on the banner, not spoken", async ()
   els["#navigateBtn"].onclick();
   els["#promptLang"].value = "en";
   els["#promptLang"].listeners.change();
+});
+
+test("tapping a fuel station asks, then navigates there (replacing a ride)", async () => {
+  await import("../js/app.js");
+  await sleep(20);
+  // Show the stations around the (stubbed) view.
+  mapHandlers["moveend zoomend"]();
+  await sleep(100);
+  const pin = createdMarkers.find(
+    (m) =>
+      m.getLatLng().lat === 60.0 &&
+      m.getLatLng().lng === 24.04 &&
+      m.handlers.click,
+  );
+  assert.ok(pin, "a fuel station marker with a click handler is on the map");
+  // A route and a ride in progress.
+  mapHandlers.click({ latlng: { lat: 60.0, lng: 24.05 } });
+  await sleep(700);
+  els["#navigateBtn"].onclick();
+  await sleep(200);
+  assert.ok(body.classes.has("navigation-active"), "riding");
+  const before = fetchCalls.length;
+  pin.handlers.click();
+  assert.equal(els["#fuelDialog"].open, true, "the dialog asks first");
+  assert.equal(els["#fuelName"].textContent, "Neste");
+  assert.equal(els["#fuelNote"].hidden, false, "warns the ride is replaced");
+  els["#fuelCancel"].onclick();
+  assert.equal(els["#fuelDialog"].open, false);
+  assert.ok(body.classes.has("navigation-active"), "cancel keeps the ride");
+  pin.handlers.click();
+  els["#fuelGo"].onclick();
+  await sleep(300);
+  assert.ok(fetchCalls.length > before, "a new route is requested");
+  const coords = fetchCalls.at(-1).coordinates;
+  assert.equal(coords.length, 2, "rider -> station only");
+  assert.deepEqual(coords.at(-1), [24.04, 60.0]);
+  assert.ok(body.classes.has("navigation-active"), "navigating to the station");
+  els["#navigateBtn"].onclick();
 });
 
 test("index.html only redirects to rideflow.html (no second copy of the app)", async () => {
