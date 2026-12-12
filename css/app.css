@@ -1203,15 +1203,19 @@ body.heading-up #map {
   height: var(--mapd);
   margin: calc(var(--mapd) / -2) 0 0 calc(var(--mapd) / -2);
 }
+/* Zoom buttons and map credits are pinned to the screen itself, not to the
+   (oversized, rotating, zooming) map element, so they cannot end up off screen
+   or vanish while the map zooms. */
+.leaflet-control-container .leaflet-top,
+.leaflet-control-container .leaflet-bottom {
+  position: fixed;
+}
 body.navigation-active .leaflet-control-container,
 body.heading-up .leaflet-control-container {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: var(--vis-w, 100%);
-  height: var(--vis-h, 100%);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
+  position: static;
+  transform: none;
+  width: auto;
+  height: auto;
 }
 
 /* Turn instructions: twice the size of the first version. Portrait: a wide bar

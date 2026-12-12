@@ -2095,32 +2095,27 @@ const runsAsInstalledApp = () => {
     return false;
   }
 };
+// Full screen is always on: the installed app is full screen by its manifest;
+// in a browser tab Android is asked for it on the first tap (the browser needs
+// a tap) and again after any tap if it has been left. A ride ending does not
+// leave full screen.
 async function enterAndroidFullscreen() {
   if (
     !/Android/i.test(navigator.userAgent) ||
     document.fullscreenElement ||
-    runsAsInstalledApp()
+    runsAsInstalledApp() ||
+    !document.documentElement.requestFullscreen
   )
     return;
-  if (!document.documentElement.requestFullscreen) {
-    notify("Fullscreen is not supported by this browser.");
-    return;
-  }
   try {
     await document.documentElement.requestFullscreen({ navigationUI: "hide" });
     androidFullscreenActive = true;
-  } catch (e) {
-    notify(
-      "Fullscreen could not be enabled. Check browser permissions and try again.",
-    );
-  }
+  } catch {}
 }
-function exitAndroidFullscreen() {
-  if (!androidFullscreenActive || runsAsInstalledApp()) return;
-  androidFullscreenActive = false;
-  if (document.fullscreenElement && document.exitFullscreen)
-    document.exitFullscreen().catch(() => {});
-}
+function exitAndroidFullscreen() {}
+document.addEventListener("pointerup", () => enterAndroidFullscreen(), {
+  passive: true,
+});
 document.addEventListener("fullscreenchange", () => {
   if (!document.fullscreenElement) androidFullscreenActive = false;
   scheduleMapResize();
