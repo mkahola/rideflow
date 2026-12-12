@@ -3118,6 +3118,11 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
     map.setZoom(navBaseZoom, { animate: false });
   navZoomedStep = -1;
   if (!keepFullscreen) exitAndroidFullscreen();
+  // The oversized navigation map shrinks back and the browser bars return:
+  // refit the map a few times as the screen settles.
+  [0, 300, 900].forEach((ms) =>
+    setTimeout(() => scheduleMapResize({ force: true }), ms),
+  );
   if (map._panAnim?._inProgress || map._animatingZoom || map._flyToFrame) {
     if (typeof map.stop === "function") map.stop();
   }

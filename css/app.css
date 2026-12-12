@@ -23,7 +23,6 @@ body {
     color 0.3s;
 }
 .app {
-  height: var(--app-h, 100dvh);
   min-height: 600px;
   display: grid;
   grid-template-columns: 390px 1fr;
@@ -829,7 +828,6 @@ body.navigation-active .mapbottom {
   .app {
     display: block;
     position: relative;
-    height: var(--app-h, 100dvh);
     min-height: 0;
   }
   .mapwrap {
@@ -918,7 +916,7 @@ body.navigation-active .mapbottom {
   left: 16px;
   bottom: auto;
   width: min(390px, calc(100vw - 32px));
-  max-height: calc(var(--app-h, 100dvh) - 84px);
+  max-height: calc(100% - 84px);
   border-radius: 16px;
   padding: 20px;
   box-shadow: 0 16px 50px #10161035;
@@ -1025,7 +1023,6 @@ body.navigation-active .maplabel {
   .app {
     display: block;
     position: relative;
-    height: var(--app-h, 100dvh);
     min-height: 0;
   }
   .mapwrap {
@@ -1041,7 +1038,7 @@ body.navigation-active .maplabel {
     bottom: auto;
     width: min(390px, calc(100vw - 24px));
     height: auto;
-    max-height: calc(var(--app-h, 100dvh) - 78px);
+    max-height: calc(100% - 78px);
     border-radius: 16px;
     padding: 17px 16px calc(17px + env(safe-area-inset-bottom));
     box-shadow: 0 16px 50px #10161045;
@@ -1655,4 +1652,15 @@ body.navigation-active .mutebtn {
   font: 400 12px/1.4 "DM Sans";
   color: var(--muted);
   margin-bottom: 10px;
+}
+
+/* The app fills exactly the screen that is visible. A fixed box follows the
+   browser's bars and fullscreen changes by itself (100dvh and measured pixel
+   heights can stay stale after fullscreen ends, pushing the zoom buttons and
+   map credits off screen). */
+.app {
+  position: fixed;
+  inset: 0;
+  height: auto;
+  min-height: 0;
 }
