@@ -681,7 +681,8 @@ function updatePaceNotes(along, speedMs) {
   const hit = paceAlert(paceList, along, speedMs, paceFired, maneuvers);
   if (!hit) return;
   if ("speechSynthesis" in window && speechSynthesis.speaking) return;
-  speak(paceNoteText(hit.note, hit.distance, promptLang), { radio: true });
+  const text = paceNoteText(hit.note, hit.distance, promptLang);
+  if (text) speak(text, { radio: true });
 }
 
 // Route options (ORS avoid_features), remembered between visits.

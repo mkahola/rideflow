@@ -1068,7 +1068,8 @@ export function fuelFromOverpass(data) {
 const PACE_STEP_M = 10,
   PACE_MIN_TURN_DEG = 2.3, // per 10 m, i.e. a radius under ~250 m
   PACE_MIN_ANGLE_DEG = 25,
-  PACE_CHAIN_GAP_M = 60;
+  PACE_CHAIN_GAP_M = 60,
+  PACE_STRAIGHT_M = 1000; // a straight longer than this is called
 const wrapDeg = (d) => ((d + 540) % 360) - 180;
 
 // Points every PACE_STEP_M metres along the route: [[lon, lat], ...]
@@ -1171,10 +1172,27 @@ export function paceNotes(coords, cumulative) {
       prev.end = n.end;
     } else out.push(n);
   }
-  return out;
+  // Long straights: announced where the straight opens, i.e. where the
+  // previous corner (of any grade) ends.
+  const total = cumulative?.[cumulative.length - 1] ?? pts.length * PACE_STEP_M;
+  let from = 0;
+  const straights = [];
+  for (const n of [...notes, { at: total, end: total }]) {
+    if (n.at - from > PACE_STRAIGHT_M && from > 0)
+      straights.push({
+        at: from,
+        end: n.at,
+        kind: "straight",
+        length: n.at - from,
+        parts: [],
+      });
+    from = n.end;
+  }
+  return [...out, ...straights].sort((a, b) => a.at - b.at);
 }
 
 const PACE_FI = {
+  straight: "Kutosta pyytää ja puita!",
   left: "vasen",
   right: "oikea",
   hairpin: "takapiikki",
@@ -1184,8 +1202,10 @@ const PACE_FI = {
   into: "heti",
 };
 export function paceNoteText(note, distance, lang = "en") {
-  const fi = normalizePromptLang(lang) === "fi",
-    w = (k) => (fi ? PACE_FI[k] : k),
+  const fi = normalizePromptLang(lang) === "fi";
+  // Finnish only; English says nothing about straights.
+  if (note.kind === "straight") return fi ? PACE_FI.straight : "";
+  const w = (k) => (fi ? PACE_FI[k] : k),
     part = (p) =>
       [
         p.grade === 0
@@ -1204,7 +1224,8 @@ export const PACE_LEAD_S = 7,
   PACE_MIN_LEAD_M = 120,
   PACE_MAX_LEAD_M = 350,
   PACE_MIN_CALL_M = 35,
-  PACE_NEAR_TURN_M = 70;
+  PACE_NEAR_TURN_M = 70,
+  PACE_STRAIGHT_LATE_M = 250;
 // The note to read now, or null. `fired` (a Set of note.at) is updated: notes
 // already passed, too close to call, or next to a spoken turn instruction
 // (maneuverMeters) are marked silently so they are never read late.
@@ -1218,10 +1239,12 @@ export function paceAlert(notes, along, speedMs, fired, maneuverMeters = []) {
   );
   for (const n of notes) {
     if (fired.has(n.at)) continue;
-    const d = n.at - along;
-    if (d > lead) break;
+    const straight = n.kind === "straight",
+      d = n.at - along;
+    if (d > (straight ? 0 : lead)) break;
     fired.add(n.at);
-    if (d < PACE_MIN_CALL_M) continue;
+    // A straight is called as it opens, but not when it is already well under way.
+    if (straight ? d < -PACE_STRAIGHT_LATE_M : d < PACE_MIN_CALL_M) continue;
     if (maneuverMeters.some((m) => Math.abs(m - n.at) <= PACE_NEAR_TURN_M))
       continue;
     return { note: n, distance: d };

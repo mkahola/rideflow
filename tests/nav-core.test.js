@@ -260,8 +260,7 @@ test("Finnish localization: turnInstruction, bandPhrase, speechLocale, and promp
   assert.equal(
     turnInstruction(
       {
-        instruction:
-          "Aja liikenneympyrään ja poistu liittymästä 2 tielle",
+        instruction: "Aja liikenneympyrään ja poistu liittymästä 2 tielle",
         name: "Kauklahdenväylä",
       },
       "fi",
@@ -1020,4 +1019,43 @@ test("tidyGpxSteps drops repeated departures and arrivals between points", () =>
   assert.deepEqual(out[1].way_points, [1, 5]);
   assert.equal(out[2].instruction, "Arrive");
   assert.equal(steps[1].distance, 0.2, "input is not modified");
+});
+
+test("pace notes: a straight longer than 1000 m is called in Finnish only", () => {
+  const c = [[60, 24]];
+  let lat = 60,
+    lon = 24,
+    h = 0;
+  const mPerLat = 111320,
+    mPerLon = 111320 * Math.cos((60 * Math.PI) / 180);
+  const go = (m) => {
+    for (let i = 0; i < m / 10; i++) {
+      lat += (10 * Math.cos((h * Math.PI) / 180)) / mPerLat;
+      lon += (10 * Math.sin((h * Math.PI) / 180)) / mPerLon;
+      c.push([lat, lon]);
+    }
+  };
+  const turn = () => {
+    for (let i = 0; i < 6; i++) {
+      h += 15;
+      go(10);
+    }
+  };
+  go(300);
+  turn();
+  go(1500);
+  turn();
+  go(400);
+  const notes = paceNotes(c, buildCumulative(c));
+  const st = notes.filter((n) => n.kind === "straight");
+  assert.equal(st.length, 1);
+  assert.ok(st[0].length > 1000);
+  assert.equal(paceNoteText(st[0], 0, "fi"), "Kutosta pyytää ja puita!");
+  assert.equal(paceNoteText(st[0], 0, "en"), "");
+  // Read as the straight opens, once, and not when long past.
+  const fired = new Set();
+  const hit = paceAlert(notes, st[0].at + 5, 20, fired);
+  assert.equal(hit.note.kind, "straight");
+  assert.equal(paceAlert(notes, st[0].at + 10, 20, fired), null);
+  assert.equal(paceAlert(notes, st[0].at + 900, 20, new Set()), null);
 });
