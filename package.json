@@ -5,6 +5,7 @@
   "scripts": {
     "test": "node --test",
     "serve": "npx serve .",
-    "try:speedlimits": "node scripts/try-speedlimits.mjs"
+    "try:speedlimits": "node scripts/try-speedlimits.mjs",
+    "build:pages": "node scripts/build-pages.mjs"
   }
 }

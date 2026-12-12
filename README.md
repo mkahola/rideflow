@@ -136,3 +136,30 @@ Worker needs the new `/cameras` endpoint (`worker/ors-proxy.js`).
 
 Try it on Kehä III: `npm run try:speedlimits` also lists the cameras on the road
 and replays a ride past them (`-- --speed 100`, `-- --no-cameras`).
+
+## Hosting on Cloudflare Pages
+
+The app is plain static files, so Cloudflare Pages can serve it straight from
+this repository.
+
+1. Cloudflare dashboard → **Workers & Pages** → **Create** → **Pages** →
+   **Connect to Git** → pick `mkahola/rideflow`, branch `main`.
+2. Build settings:
+   - Framework preset: **None**
+   - Build command: `npm run build:pages`
+   - Build output directory: `dist`
+   - Environment variable `NODE_VERSION` = `20`
+3. **Save and Deploy.** Every push to `main` deploys again; other branches get
+   preview URLs.
+4. Project → **Custom domains** → **Set up a custom domain** →
+   `route.planroute.fi`. With the domain's DNS in Cloudflare the record is
+   added for you.
+5. Turn GitHub Pages off (repo Settings → Pages) so the domain is not claimed
+   twice. The `CNAME` file is only used by GitHub Pages and can then go.
+6. Keep `ALLOWED_ORIGINS` of the Worker as `https://route.planroute.fi`
+   (add the `*.pages.dev` address only if you want to test on it).
+
+`scripts/build-pages.mjs` copies only the app (`rideflow.html`, `css/`, `js/`,
+`assets/`, `sw.js`, the manifest and `_headers`) into `dist/` and fails if a
+file the service worker caches is missing. `_headers` keeps `sw.js`, the page
+and the manifest from being cached, so updates reach the phones quickly.
