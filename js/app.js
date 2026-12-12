@@ -2050,9 +2050,9 @@ function startNavigationMode() {
   if (!cameras) loadCameras();
   cameraFired = new Map();
   requestScreenWakeLock();
-  navBaseZoom =
-    rememberedZoom("nav") ??
-    Math.min(Math.max(map.getZoom(), navMinZoom()), 19);
+  // Every ride starts at the map's default navigation zoom; zooming during
+  // the ride still sticks until it ends.
+  navBaseZoom = BASE_MAPS[baseMap].navMinZoom;
   navProgrammaticZoom = null;
   window.lastFix = null;
   window.lastMapHeading = null;
