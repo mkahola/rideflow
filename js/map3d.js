@@ -141,6 +141,8 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     camMarkers = [],
     stations = [],
     stationMarkers = [],
+    riders = [],
+    riderPins = [],
     riderMarker = null,
     popup = null,
     dragEnabled = true,
@@ -185,10 +187,12 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     stopMarkers.forEach((m) => m.remove());
     camMarkers.forEach((m) => m.remove());
     stationMarkers.forEach((m) => m.remove());
+    riderPins.forEach((m) => m.remove());
     riderMarker?.remove();
     stopMarkers = [];
     camMarkers = [];
     stationMarkers = [];
+    riderPins = [];
     riderMarker = null;
   }
 
@@ -506,6 +510,27 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     }
   }
 
+  // Group ride riders: a circle with the nickname at 10 o'clock.
+  function renderRiders() {
+    riderPins.forEach((m) => m.remove());
+    riderPins = [];
+    if (!ml || !ready) return;
+    for (const r of riders) {
+      const el = document.createElement("div");
+      el.className = `group-pin cam3d${r.stale ? " stale" : ""}`;
+      el.innerHTML = r.html || "";
+      riderPins.push(
+        new gl.Marker({
+          element: el,
+          pitchAlignment: "viewport",
+          rotationAlignment: "viewport",
+        })
+          .setLngLat([r.lon, r.lat])
+          .addTo(ml),
+      );
+    }
+  }
+
   function renderCameras() {
     camMarkers.forEach((m) => m.remove());
     camMarkers = [];
@@ -589,6 +614,11 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     setCameras(list) {
       cams = list || [];
       renderCameras();
+    },
+    // Group ride riders: [{ id, lat, lon, html, stale }]
+    setRiders(list) {
+      riders = list || [];
+      renderRiders();
     },
     // Fuel stations: [{ lat, lon, title, html }]
     setStations(list) {

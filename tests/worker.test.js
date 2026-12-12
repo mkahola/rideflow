@@ -517,3 +517,208 @@ test("cameras: bad input is 400, Overpass trouble is 502 with the reason", async
     /Overpass failed\. .* answered 429/,
   );
 });
+
+// ---- Group ride -------------------------------------------------------------
+import {
+  GroupStore,
+  GroupRoom,
+  GROUP_MAX_RIDERS,
+  GROUP_STALE_MS,
+  cleanNick,
+} from "../worker/ors-proxy.js";
+
+test("group store: keeps the latest position per rider, rejects bad input, prunes, caps size", () => {
+  const st = new GroupStore();
+  const base = { rider: "rider-0001", nick: "Mika", group: "ride-1" };
+  assert.equal(st.update({ ...base, lat: 91, lon: 0 }), null, "latitude range");
+  assert.equal(st.update({ ...base, lat: NaN, lon: 0 }), null);
+  const rec = st.update({ ...base, lat: 60.1699123456, lon: 24.9384 }, 1000);
+  assert.deepEqual(rec, { ...base, lat: 60.169912, lon: 24.9384, ts: 1000 });
+  st.update({ ...base, lat: 61, lon: 25 }, 2000);
+  assert.equal(st.riders.size, 1);
+  assert.equal(
+    st.snapshot("rider-0001").length,
+    0,
+    "own record is not pushed back",
+  );
+  assert.equal(st.snapshot("other-0002").length, 1);
+  assert.deepEqual(st.prune(2000 + GROUP_STALE_MS + 1), ["rider-0001"]);
+  for (let i = 0; i < GROUP_MAX_RIDERS; i++)
+    assert.ok(
+      st.update({
+        rider: `rider-${1000 + i}`,
+        nick: "x",
+        group: "g",
+        lat: 1,
+        lon: 1,
+      }),
+    );
+  assert.equal(
+    st.update({ rider: "late-rider-1", nick: "x", group: "g", lat: 1, lon: 1 }),
+    null,
+    "full",
+  );
+  assert.ok(
+    st.update({ rider: "rider-1000", nick: "x", group: "g", lat: 2, lon: 2 }),
+    "existing rider still updates",
+  );
+});
+
+test("cleanNick strips markup and limits the length", () => {
+  assert.equal(cleanNick('  <b>Ma"ka</b>  '), "bMaka/b");
+  assert.equal(cleanNick("x".repeat(50)).length, 20);
+  assert.equal(cleanNick(null), "");
+});
+
+function fakeRoom() {
+  const storage = new Map();
+  const sockets = [];
+  const state = {
+    storage: {
+      async list() {
+        return new Map(storage);
+      },
+      async put(k, v) {
+        storage.set(k, v);
+      },
+      async delete(k) {
+        storage.delete(k);
+      },
+    },
+    blockConcurrencyWhile: (f) => f(),
+    getWebSockets: () => sockets,
+    acceptWebSocket: (ws) => sockets.push(ws),
+  };
+  globalThis.WebSocketPair = class {
+    constructor() {
+      const mk = () => ({
+        sent: [],
+        att: null,
+        send(m) {
+          this.sent.push(JSON.parse(m));
+        },
+        serializeAttachment(a) {
+          this.att = a;
+        },
+        deserializeAttachment() {
+          return this.att;
+        },
+        close() {},
+      });
+      this[0] = mk();
+      this[1] = mk();
+    }
+  };
+  const OrigResponse = Response;
+  return { room: new GroupRoom(state), sockets, storage, OrigResponse };
+}
+
+test("group room: new rider is pushed all riders, then live updates; bye removes", async () => {
+  const { room, sockets, storage } = fakeRoom();
+  // Response with status 101 is not constructible in node: wrap it.
+  const R = globalThis.Response;
+  globalThis.Response = class extends R {
+    constructor(body, init) {
+      if (init?.status === 101) {
+        super(null, { status: 200 });
+        Object.defineProperty(this, "status", { value: 101 });
+        this.webSocket = init.webSocket;
+      } else super(body, init);
+    }
+  };
+  try {
+    const connect = (rider, nick) =>
+      room.fetch(
+        new Request(`https://x/group/ride-1/ws?rider=${rider}&nick=${nick}`, {
+          headers: { Upgrade: "websocket" },
+        }),
+      );
+    assert.equal(
+      (await room.fetch(new Request("https://x/group/ride-1/ws"))).status,
+      426,
+    );
+    assert.equal(
+      (
+        await room.fetch(
+          new Request("https://x/group/ride-1/ws?rider=short&nick=a", {
+            headers: { Upgrade: "websocket" },
+          }),
+        )
+      ).status,
+      400,
+    );
+    await connect("rider-aaaa", "Anna");
+    const [a] = sockets;
+    assert.deepEqual(a.sent[0], { t: "snapshot", riders: [] });
+    await room.webSocketMessage(
+      a,
+      JSON.stringify({ t: "pos", lat: 60.2, lon: 24.9 }),
+    );
+    assert.ok(storage.has("r:rider-aaaa"), "persisted");
+    await connect("rider-bbbb", "Ben");
+    const b = sockets[1];
+    assert.equal(b.sent[0].riders.length, 1);
+    assert.equal(b.sent[0].riders[0].nick, "Anna");
+    assert.equal(b.sent[0].riders[0].group, "ride-1");
+    await room.webSocketMessage(
+      b,
+      JSON.stringify({ t: "pos", lat: 60.3, lon: 25 }),
+    );
+    assert.equal(a.sent.at(-1).t, "pos");
+    assert.equal(a.sent.at(-1).nick, "Ben");
+    assert.equal(b.sent.length, 1, "no echo to the sender");
+    await room.webSocketMessage(b, "not json");
+    await room.webSocketMessage(
+      b,
+      JSON.stringify({ t: "pos", lat: 999, lon: 0 }),
+    );
+    assert.equal(a.sent.length, 2, "invalid positions are not broadcast");
+    await room.webSocketMessage(b, JSON.stringify({ t: "bye" }));
+    assert.deepEqual(a.sent.at(-1), { t: "left", rider: "rider-bbbb" });
+    assert.ok(!storage.has("r:rider-bbbb"));
+  } finally {
+    globalThis.Response = R;
+  }
+});
+
+test("worker routes /group/<id>/ws to the group's Durable Object, origin and id checked", async () => {
+  const seen = [];
+  const GROUPS = {
+    idFromName: (n) => `id:${n}`,
+    get: (id) => ({
+      fetch: async (req) => {
+        seen.push([id, new URL(req.url).search]);
+        return new Response("ok");
+      },
+    }),
+  };
+  const ws = (path, headers = { Origin: ORIGIN, Upgrade: "websocket" }) =>
+    worker.fetch(
+      new Request(`https://proxy.example.workers.dev${path}`, { headers }),
+      env({ GROUPS }),
+    );
+  assert.equal((await ws("/group/ride-1/ws?rider=r&nick=n")).status, 200);
+  assert.deepEqual(seen, [["id:ride-1", "?rider=r&nick=n"]]);
+  assert.equal(
+    (
+      await ws("/group/ride-1/ws", {
+        Upgrade: "websocket",
+        Origin: "https://evil.example",
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await ws("/group/A/ws")).status, 400, "bad group id");
+  assert.equal(
+    (await ws("/group/ride-1/ws", { Origin: ORIGIN })).status,
+    426,
+    "not a websocket",
+  );
+  const none = await worker.fetch(
+    new Request("https://p.example.workers.dev/group/ride-1/ws", {
+      headers: { Origin: ORIGIN, Upgrade: "websocket" },
+    }),
+    env(),
+  );
+  assert.equal(none.status, 503, "binding missing");
+});

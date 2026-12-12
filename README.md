@@ -30,6 +30,22 @@ PWA: no build step, no framework.
 | `worker/ors-proxy.js`             | Reference Cloudflare Worker in front of OpenRouteService                                                                                                                         |
 | `tests/`                          | `node:test` unit tests and an end-to-end navigation smoke test                                                                                                                   |
 
+## Group ride
+
+Menu → **Group ride**: enter a group name and a nickname and press Join. Riders
+who join the same group name see each other on the map as a light blue circle
+with the nickname at 10 o'clock, joined by a black line. The app sends its
+position (at most every 3 s) over a WebSocket to the Worker, where one Durable
+Object (`GroupRoom`) per group keeps each rider's latest `{ rider, nick, group,
+lat, lon, ts }`. When a rider connects, the Worker pushes all riders of the
+group, then every update. Leaving (or 30 min of silence) removes the rider.
+
+Worker setup: `wrangler.jsonc` needs the `GROUPS` Durable Object binding and
+the `new_sqlite_classes: ["GroupRoom"]` migration (see `worker/wrangler.jsonc`),
+then `npx wrangler deploy`. `ALLOWED_ORIGINS` also guards the WebSocket.
+Anyone who knows a group name can see that group: pick a name that is hard to
+guess.
+
 ## Run locally
 
 ```sh

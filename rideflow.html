@@ -25,7 +25,7 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.de https://tiles.openfreemap.org https://ors-proxy.mika-kahola.workers.dev; connect-src 'self' https://ors-proxy.mika-kahola.workers.dev https://tiles.openfreemap.org https://unpkg.com https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee https://overpass.openstreetmap.fr https://maps.mail.ru; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.de https://tiles.openfreemap.org https://ors-proxy.mika-kahola.workers.dev; connect-src 'self' https://ors-proxy.mika-kahola.workers.dev wss://ors-proxy.mika-kahola.workers.dev https://tiles.openfreemap.org https://unpkg.com https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee https://overpass.openstreetmap.fr https://maps.mail.ru; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Kafferacer — Motorcycle navigation</title>
     <link rel="preconnect" href="https://unpkg.com" />
@@ -83,6 +83,25 @@
             <option value="en-rally">English - rally</option>
             <option value="fi-rally">Suomi - ralli</option>
           </select>
+        </div>
+        <div class="groupbox">
+          <label for="groupId">Group ride</label>
+          <div class="grouprow">
+            <input
+              id="groupId"
+              placeholder="Group name"
+              maxlength="32"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+            /><input
+              id="groupNick"
+              placeholder="Nickname"
+              maxlength="20"
+              autocomplete="off"
+            /><button id="groupBtn" type="button">Join</button>
+          </div>
+          <div class="groupstatus" id="groupStatus" role="status"></div>
         </div>
         <div class="startaddressrow" id="startAddressRow" hidden>
           <label class="inputwrap"
@@ -266,9 +285,10 @@
         </p>
         <div class="privacybody">
           <p>
-            <b>In short:</b> Kafferacer does not collect, store or share your
-            GPS location. There are no accounts, no advertising, no analytics
-            and no tracking cookies.
+            <b>In short:</b> Kafferacer does not collect or keep your GPS
+            location. Only if you join a group ride is your position shared,
+            live, with the riders of that group. There are no accounts, no
+            advertising, no analytics and no tracking cookies.
           </p>
           <h3>1. Your location</h3>
           <p>
@@ -277,6 +297,17 @@
             prompts. It is not sent to the Kafferacer developer, not saved to
             any server or log, and no location history is kept. When you stop
             navigating or close the app, the position is gone.
+          </p>
+          <p>
+            <b>Group ride (optional, off by default).</b> If you enter a group
+            name and a nickname in the menu and press Join, your latest
+            position, your nickname, the group name and the time are sent to
+            Kafferacer's relay on Cloudflare, which keeps only your most recent
+            position (no history) and shows it to everyone who has joined the
+            same group name. Anyone who knows the group name can see the group.
+            Press Leave to stop sharing and delete your position from the relay;
+            a position is also deleted automatically after 30 minutes without
+            updates.
           </p>
           <h3>2. Requests the app makes to work</h3>
           <p>
@@ -295,6 +326,10 @@
               speed cameras, speed limits and fuel stations for the map area
               around you
             </li>
+            <li>
+              only while you are in a group ride: your position, nickname and
+              group name (see section 1)
+            </li>
           </ul>
           <p>
             They go to map and routing providers: OpenRouteService (through
@@ -307,10 +342,11 @@
           <h3>3. Data stored on your device</h3>
           <p>
             The app saves your settings (map type, prompt language, route
-            options), downloaded offline map tiles and the app files in your
-            browser. This stays on your device and you can remove it at any time
-            by clearing the site data in your browser or uninstalling the app.
-            GPX files you import or export stay on your device.
+            options, and the group name and nickname you used), downloaded
+            offline map tiles and the app files in your browser. This stays on
+            your device and you can remove it at any time by clearing the site
+            data in your browser or uninstalling the app. GPX files you import
+            or export stay on your device.
           </p>
           <h3>4. Sharing and selling</h3>
           <p>

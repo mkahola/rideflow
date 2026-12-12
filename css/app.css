@@ -1669,3 +1669,82 @@ body.navigation-active .mutebtn {
   height: auto;
   min-height: 0;
 }
+
+/* Group ride: light blue circle, black line to 10 o'clock, nickname */
+.group-pin {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  background: none;
+  border: 0;
+  pointer-events: none;
+}
+.group-pin .gr-dot {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: #8fd3ff;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.group-pin .gr-line {
+  position: absolute;
+  left: 9px;
+  top: 8px;
+  width: 26px;
+  height: 2px;
+  background: #000;
+  transform-origin: 0 50%;
+  transform: rotate(210deg); /* 10 o'clock */
+}
+.group-pin .gr-name {
+  position: absolute;
+  left: -13px; /* end of the line */
+  top: -4px;
+  transform: translate(-100%, -100%);
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #fff;
+  color: #000;
+  font:
+    700 11px "DM Sans",
+    sans-serif;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.group-pin.stale {
+  opacity: 0.5;
+}
+.groupbox {
+  margin: 8px 0 6px;
+  font: 600 10px "DM Sans";
+  color: var(--muted);
+}
+.groupbox .grouprow {
+  display: flex;
+  gap: 6px;
+  margin-top: 5px;
+}
+.groupbox input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 7px 9px;
+  font: 600 11px "DM Sans";
+}
+.groupbox button {
+  border: 0;
+  border-radius: 8px;
+  background: var(--green);
+  padding: 7px 12px;
+  font: 700 11px "DM Sans";
+  cursor: pointer;
+}
+.groupstatus {
+  margin-top: 4px;
+  min-height: 12px;
+}

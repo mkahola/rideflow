@@ -15,6 +15,7 @@
 //   - Optional rate limiting through a Workers Rate Limiting binding named
 //     RATE_LIMITER (see Cloudflare's docs for the wrangler configuration).
 //
+// Group ride also needs the GROUPS Durable Object binding (wrangler.jsonc).
 // Secrets / vars:  ORS_API_KEY (secret), ALLOWED_ORIGINS (var),
 //   NLS_API_KEY (secret, for the tile route), NLS_LAYER (var, optional)
 //   e.g. ALLOWED_ORIGINS = "https://route.example.org,http://localhost:8080"
@@ -336,6 +337,162 @@ async function speedCameras(request, origin) {
   return json(200, { radius, cameras }, origin);
 }
 
+// ---- Group ride -------------------------------------------------------------
+// One Durable Object (GroupRoom) per group id keeps each rider's latest
+// position: { rider, nick, group, lat, lon, ts }. Riders connect over a
+// WebSocket to /group/<id>/ws?rider=<uuid>&nick=<name>. On connecting a rider
+// is pushed every other rider of the group, after that every position update.
+// Needs the Durable Object binding GROUPS (see wrangler.jsonc).
+export const GROUP_ID_RE = /^[a-z0-9][a-z0-9-]{2,31}$/;
+const RIDER_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+export const GROUP_MAX_RIDERS = 30;
+export const GROUP_STALE_MS = 30 * 60 * 1000; // dropped after 30 min of silence
+const GROUP_MAX_MESSAGE = 300;
+
+export function cleanNick(s) {
+  const nick = String(s ?? "")
+    .replace(/[\u0000-\u001f<>&"']/g, "")
+    .trim()
+    .slice(0, 20);
+  return nick;
+}
+
+// The riders of one group, in memory.
+export class GroupStore {
+  constructor(records = []) {
+    this.riders = new Map(records.map((r) => [r.rider, r]));
+  }
+  // Returns the stored record, or null when the position is not valid or the
+  // group is full.
+  update({ rider, nick, group, lat, lon }, now = Date.now()) {
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      Math.abs(lat) > 90 ||
+      Math.abs(lon) > 180
+    )
+      return null;
+    if (!this.riders.has(rider) && this.riders.size >= GROUP_MAX_RIDERS)
+      return null;
+    const rec = {
+      rider,
+      nick,
+      group,
+      lat: +lat.toFixed(6),
+      lon: +lon.toFixed(6),
+      ts: now,
+    };
+    this.riders.set(rider, rec);
+    return rec;
+  }
+  remove(rider) {
+    return this.riders.delete(rider);
+  }
+  // Riders that have been silent too long; they are removed and returned.
+  prune(now = Date.now()) {
+    const gone = [];
+    for (const [id, r] of this.riders)
+      if (now - r.ts > GROUP_STALE_MS) {
+        this.riders.delete(id);
+        gone.push(id);
+      }
+    return gone;
+  }
+  snapshot(exceptRider) {
+    return [...this.riders.values()].filter((r) => r.rider !== exceptRider);
+  }
+}
+
+export class GroupRoom {
+  constructor(state) {
+    this.state = state;
+    this.store = new GroupStore();
+    state.blockConcurrencyWhile(async () => {
+      const saved = await state.storage.list({ prefix: "r:" });
+      this.store = new GroupStore([...saved.values()]);
+      this.store.prune();
+    });
+  }
+  async fetch(request) {
+    if (request.headers.get("Upgrade") !== "websocket")
+      return new Response("Expected a WebSocket", { status: 426 });
+    const url = new URL(request.url);
+    const group = url.pathname.split("/")[2] || "";
+    const rider = url.searchParams.get("rider") || "";
+    const nick = cleanNick(url.searchParams.get("nick"));
+    if (!GROUP_ID_RE.test(group) || !RIDER_ID_RE.test(rider) || !nick)
+      return new Response("Bad request", { status: 400 });
+    const [client, server] = Object.values(new WebSocketPair());
+    this.state.acceptWebSocket(server);
+    server.serializeAttachment({ rider, nick, group });
+    for (const id of this.store.prune()) await this.#forget(id);
+    server.send(
+      JSON.stringify({ t: "snapshot", riders: this.store.snapshot(rider) }),
+    );
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  async webSocketMessage(ws, message) {
+    if (typeof message !== "string" || message.length > GROUP_MAX_MESSAGE)
+      return;
+    let msg;
+    try {
+      msg = JSON.parse(message);
+    } catch {
+      return;
+    }
+    const who = ws.deserializeAttachment();
+    if (!who) return;
+    if (msg.t === "pos") {
+      const rec = this.store.update({
+        ...who,
+        lat: Number(msg.lat),
+        lon: Number(msg.lon),
+      });
+      if (!rec) return;
+      await this.state.storage.put(`r:${who.rider}`, rec);
+      this.#broadcast({ t: "pos", ...rec }, who.rider);
+      for (const id of this.store.prune()) await this.#forget(id);
+    } else if (msg.t === "bye") {
+      await this.#forget(who.rider);
+    }
+  }
+  webSocketClose(ws, code) {
+    try {
+      ws.close(code || 1000);
+    } catch {}
+  }
+  async #forget(rider) {
+    this.store.remove(rider);
+    await this.state.storage.delete(`r:${rider}`);
+    this.#broadcast({ t: "left", rider }, rider);
+  }
+  #broadcast(msg, exceptRider) {
+    const text = JSON.stringify(msg);
+    for (const ws of this.state.getWebSockets()) {
+      if (ws.deserializeAttachment()?.rider === exceptRider) continue;
+      try {
+        ws.send(text);
+      } catch {}
+    }
+  }
+}
+
+const GROUP_PATH = /^\/group\/([^/]+)\/ws$/;
+function groupRide(request, env, url, origin) {
+  const m = GROUP_PATH.exec(url.pathname);
+  if (!m || !GROUP_ID_RE.test(m[1]))
+    return json(400, { error: { message: "Bad group." } }, origin);
+  if (!env.GROUPS)
+    return json(
+      503,
+      { error: { message: "Group rides are not set up." } },
+      origin,
+    );
+  if (request.headers.get("Upgrade") !== "websocket")
+    return json(426, { error: { message: "Expected a WebSocket." } }, origin);
+  return env.GROUPS.get(env.GROUPS.idFromName(m[1])).fetch(request);
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
@@ -360,6 +517,9 @@ export default {
       if (!success)
         return json(429, { error: { message: "Too many requests." } }, origin);
     }
+
+    if (request.method === "GET" && url.pathname.startsWith("/group/"))
+      return groupRide(request, env, url, origin);
 
     if (request.method === "POST" && url.pathname === "/maxspeed")
       return maxSpeed(request, origin);

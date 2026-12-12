@@ -69,6 +69,7 @@ import { $, esc, notify } from "./dom.js";
 import { createZoomMemory } from "./zoom.js";
 import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
+import { createGroupRide } from "./group.js";
 import { initInstallPrompt, isStandalone } from "./install.js";
 import { ATTRIBUTION as MAP3D_ATTRIBUTION, createView3D } from "./map3d.js";
 const NAV_START_LABEL = '<span style="font-size:15px">➤</span>Navigate',
@@ -1806,6 +1807,7 @@ function updateIdleSpeedLimit(lat, lon, heading = null, speedMs = null) {
 function onLivePosition(pos) {
   if (navActive || navStarting || stopEditing) return;
   const { latitude: lat, longitude: lon } = pos.coords;
+  group.share(lat, lon);
   liveLast = [lon, lat];
   if (recentreOnFix) {
     recentreOnFix = false;
@@ -2146,6 +2148,44 @@ const fuel = createFuelStations({
     $("#navigateBtn").onclick();
   },
 });
+
+// Group ride: riders of the same group see each other on the map.
+const group = createGroupRide({
+  map,
+  view3d,
+  workerUrl: ORS_PROXY,
+  onStatus: (text) => {
+    const el = $("#groupStatus");
+    if (el) el.textContent = text;
+  },
+});
+{
+  const idInput = $("#groupId"),
+    nickInput = $("#groupNick"),
+    btn = $("#groupBtn");
+  const sync = () => {
+    btn.textContent = group.joined ? "Leave" : "Join";
+    idInput.disabled = nickInput.disabled = group.joined;
+  };
+  const saved = group.saved();
+  if (saved) {
+    idInput.value = saved.group || "";
+    nickInput.value = saved.nick || "";
+    if (saved.joined) group.join(saved.group, saved.nick);
+  }
+  sync();
+  btn.onclick = () => {
+    if (group.joined) group.leave();
+    else {
+      const err = group.join(idInput.value, nickInput.value);
+      if (err) $("#groupStatus").textContent = err;
+    }
+    sync();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) group.wake();
+  });
+}
 
 // Distance to the finish in km, in the box next to the speed (navigation only).
 // and the estimated time of arrival under it.
@@ -2568,6 +2608,7 @@ function updatePositionMarker(
 }
 function onNavPosition(pos) {
   if (!navActive) return;
+  group.share(pos.coords.latitude, pos.coords.longitude);
   const lat = pos.coords.latitude,
     lon = pos.coords.longitude,
     here = [lon, lat],
