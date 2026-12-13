@@ -371,7 +371,9 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     const c = map.getCenter(),
       z = map.getZoom(),
       bearing = normalizeBearing(-(map.getBearing?.() ?? 0)),
-      locked = r ? isLocked() : false,
+      // Navigating: the camera always follows the rider (nothing can drag the
+      // map then), however far the 2D camera lags behind.
+      locked = r ? mode === "nav" || isLocked() : false,
       offsetY = locked ? hooks.riderOffsetY() : 0,
       size = hooks.visibleSize();
     const centre = locked ? [r.lng, r.lat] : [c.lng, c.lat];

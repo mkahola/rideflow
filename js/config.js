@@ -73,3 +73,10 @@ export const GROUP_KEY = "kafferacer-group",
   RIDER_KEY = "kafferacer-rider-id",
   GROUP_SEND_MS = 1000,
   GROUP_STALE_SHOW_MS = 15 * 60 * 1000;
+// Navigation camera: the rider arrow rests at 75% of the screen height (25%
+// above the bottom). The map follows as soon as the arrow drifts more than this
+// share of the screen height away from there, so it never gets near 50% from
+// the bottom (a drift of 25%). Standing still allows more, to ignore GPS jitter.
+export const NAV_FOLLOW_MOVING = 0.01,
+  NAV_FOLLOW_STILL = 0.12,
+  NAV_PAN_MS = 1000; // one fix per second: a steady, linear scroll

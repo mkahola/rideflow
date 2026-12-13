@@ -391,6 +391,21 @@ test("rider at the usual spot: camera centres on the rider with padding", async 
   assert.equal(ml.jumps.at(-1).padding.top, 0);
 });
 
+test("navigating: the 3D camera stays on the rider even when the 2D camera lags", async () => {
+  const t = setup();
+  const ml = await ready(t);
+  t.setRider({ lat: 60.21, lng: 24.71, dir: 0 });
+  t.setMode("nav");
+  t.leaflet.point = { x: 200, y: 100 }; // the 2D camera is far behind
+  tick(1);
+  const last = ml.jumps.at(-1);
+  assert.deepEqual(last.center, [24.71, 60.21], "pinned to the rider");
+  assert.equal(last.padding.top, 320, "at the usual spot of the screen");
+  t.setMode("still"); // not navigating: it follows Leaflet again
+  tick(1);
+  assert.deepEqual(ml.jumps.at(-1).center, [24.7, 60.2]);
+});
+
 test("dragging the 3D map hands the view back to Leaflet", async () => {
   const t = setup();
   const ml = await ready(t);

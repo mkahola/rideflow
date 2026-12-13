@@ -630,6 +630,50 @@ test("tapping a fuel station asks, then navigates there (replacing a ride)", asy
   els["#navigateBtn"].onclick();
 });
 
+test("navigation camera: follows well before the arrow is half way up the screen, in a steady linear pan", async () => {
+  await import("../js/app.js");
+  await sleep(20);
+  mapHandlers.click({ latlng: { lat: 60.0, lng: 24.05 } });
+  await sleep(700);
+  els["#navigateBtn"].onclick();
+  await sleep(200);
+  assert.ok(body.classes.has("navigation-active"), "riding");
+  const { NAV_FOLLOW_MOVING, NAV_FOLLOW_STILL, NAV_PAN_MS } =
+    await import("../js/config.js");
+  // The arrow rests 25% above the bottom; half way is a drift of 25%.
+  assert.ok(NAV_FOLLOW_MOVING < NAV_FOLLOW_STILL && NAV_FOLLOW_STILL < 0.25);
+  let drift = 0;
+  const realGetZoom = mapObj.getZoom;
+  mapObj.getZoom = () => mapCalls.setView.at(-1)?.z ?? 15; // the zoom the app set
+  mapObj.latLngToContainerPoint = () => ({ x: 200, y: 400 - drift });
+  const h = 800; // stubbed map height
+  const pans = () => mapCalls.panTo.length;
+  // Moving (14 m/s): a drift of 0.5% of the height is left alone, 2% scrolls.
+  fix(24.0003);
+  fix(24.0004); // the first fixes set the zoom and the heading
+  await sleep(50);
+  let n = pans();
+  drift = 0.005 * h;
+  fix(24.0006);
+  assert.equal(pans(), n, "small drift: no pan");
+  drift = 0.02 * h;
+  fix(24.0009);
+  assert.equal(pans(), n + 1, "2% drift: pan");
+  assert.equal(mapCalls.panTo.at(-1).opts.duration, NAV_PAN_MS / 1000);
+  assert.equal(mapCalls.panTo.at(-1).opts.easeLinearity, 1, "steady, linear");
+  // Standing still: GPS jitter is ignored up to 12% of the height.
+  n = pans();
+  drift = 0.1 * h;
+  fix(24.0009, 60.0, 0);
+  assert.equal(pans(), n, "stationary: jitter ignored");
+  drift = 0.15 * h;
+  fix(24.0009, 60.0, 0);
+  assert.equal(pans(), n + 1, "stationary: but not 15%");
+  els["#navigateBtn"].onclick();
+  delete mapObj.latLngToContainerPoint;
+  mapObj.getZoom = realGetZoom;
+});
+
 test("index.html only redirects to rideflow.html (no second copy of the app)", async () => {
   const { readFileSync } = await import("node:fs");
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");

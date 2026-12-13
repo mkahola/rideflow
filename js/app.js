@@ -60,6 +60,9 @@ import {
   ORS_PROXY,
   OVERPASS_DIRECT,
   REROUTE_AFTER_FIXES,
+  NAV_FOLLOW_MOVING,
+  NAV_FOLLOW_STILL,
+  NAV_PAN_MS,
   REROUTE_COOLDOWN_MS,
   ROUTE_OPTS_KEY,
   TURN_BANNER_M,
@@ -2433,6 +2436,20 @@ const HEADING_FRAME_MS = 33; // ~30 fps is plenty and kinder to phones
 let headingFrame = 0,
   headingLastTick = 0,
   headingLastApply = 0;
+// How many screen pixels the camera has to move to reach `target`, i.e. how
+// far the rider arrow has drifted from its resting place.
+function screenDriftPx(target, zoom) {
+  if (map.latLngToContainerPoint) {
+    const size = map.getSize(),
+      p = map.latLngToContainerPoint(target);
+    return Math.hypot(p.x - size.x / 2, p.y - size.y / 2);
+  }
+  const c = map.getCenter();
+  return (
+    map.distance(c, target) /
+    ((156543.03392 * Math.cos((c.lat * Math.PI) / 180)) / Math.pow(2, zoom))
+  );
+}
 function navCameraTarget(lat, lon, heading, zoom) {
   const size = visibleMapSize(),
     targetY = Math.min(size.y * RIDER_SCREEN_Y, size.y - 18),
@@ -2743,9 +2760,7 @@ function onNavPosition(pos) {
       markerCoordinate[0],
       window.lastMapHeading ?? 0,
       targetZoom,
-    ),
-    cameraAccuracy = Number(pos.coords.accuracy) || 20,
-    cameraDeadband = Math.max(25, Math.min(45, cameraAccuracy * 0.9));
+    );
   const zoomChanged = Math.abs(map.getZoom() - targetZoom) > 0.01;
   if (bearingChanged || zoomChanged) {
     if (map._panAnim?._inProgress || map._animatingZoom || map._flyToFrame) {
@@ -2767,8 +2782,12 @@ function onNavPosition(pos) {
       navCameraUpdating = false;
     }
   } else if (
-    !headingFrame &&
-    map.distance(map.getCenter(), cameraTarget) > cameraDeadband
+    // Not tied to the heading animation: that one is restarted by every fix, so
+    // waiting for it to be idle meant the map hardly ever scrolled on a straight
+    // road. If a turn is easing at the same time, its per-frame camera takes over.
+    screenDriftPx(cameraTarget, targetZoom) >
+    mapSize.y *
+      (Number(pos.coords.speed) >= 1 ? NAV_FOLLOW_MOVING : NAV_FOLLOW_STILL)
   ) {
     const panePos =
       typeof map._getMapPanePos === "function" ? map._getMapPanePos() : null;
@@ -2782,10 +2801,12 @@ function onNavPosition(pos) {
     ) {
       map._commitRotatePan();
     }
+    // Linear over about one fix interval: the map scrolls steadily instead of
+    // jumping every time the arrow has drifted.
     map.panTo(cameraTarget, {
       animate: true,
-      duration: 0.45,
-      easeLinearity: 0.35,
+      duration: NAV_PAN_MS / 1000,
+      easeLinearity: 1,
     });
   }
   const arrowEl = window.riderMarker
