@@ -2174,6 +2174,11 @@ const group = createGroupRide({
     if (saved.joined) group.join(saved.group, saved.nick);
   }
   sync();
+  // Remember what was typed, even before pressing Join.
+  for (const input of [idInput, nickInput])
+    input.addEventListener?.("input", () =>
+      group.saveDraft(idInput.value, nickInput.value),
+    );
   btn.onclick = () => {
     if (group.joined) group.leave();
     else {

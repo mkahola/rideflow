@@ -240,3 +240,21 @@ test("bye on page close tells the server, only while connected", () => {
   assert.deepEqual(ws.sent.at(-1), { t: "bye" });
   assert.equal(g.joined, true, "the saved group is kept for the next start");
 });
+
+test("typed group and nickname are remembered before joining, joined state is kept", () => {
+  const { g } = make({ t: 1 });
+  g.saveDraft("Sunday Ride", "Mika");
+  assert.deepEqual(g.saved(), {
+    group: "Sunday Ride",
+    nick: "Mika",
+    joined: false,
+  });
+  g.join("sunday-ride", "Mika");
+  g.saveDraft("sunday-ride", "Mika K");
+  assert.equal(g.saved().joined, true);
+  assert.equal(g.saved().nick, "Mika K");
+  g.leave();
+  g.saveDraft("x".repeat(60), "y".repeat(60));
+  assert.equal(g.saved().group.length, 32);
+  assert.equal(g.saved().nick.length, 20);
+});

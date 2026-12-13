@@ -216,6 +216,20 @@ export function createGroupRide({
     } catch {}
   }
 
+  // What was typed in the menu is kept as soon as it is typed, joined or not,
+  // so the fields are filled in again when the app is opened next time.
+  function saveDraft(rawGroup, rawNick) {
+    try {
+      localStorage.setItem(
+        GROUP_KEY,
+        JSON.stringify({
+          group: String(rawGroup ?? "").slice(0, 32),
+          nick: String(rawNick ?? "").slice(0, 20),
+          joined,
+        }),
+      );
+    } catch {}
+  }
   // The saved group, if the rider was in one when the app was closed.
   function saved() {
     try {
@@ -244,6 +258,7 @@ export function createGroupRide({
     leave,
     share,
     saved,
+    saveDraft,
     wake,
     bye,
     riders,
