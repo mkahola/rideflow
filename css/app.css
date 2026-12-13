@@ -1749,3 +1749,24 @@ body.navigation-active .mutebtn {
   margin-top: 4px;
   min-height: 12px;
 }
+
+/* Bigger zoom buttons: easy to hit with a glove on a bumpy road. */
+:root {
+  --zoom-btn: 52px;
+}
+.leaflet-control-zoom a,
+.leaflet-touch .leaflet-control-zoom a {
+  width: var(--zoom-btn);
+  height: var(--zoom-btn);
+  line-height: var(--zoom-btn);
+  font-size: 32px;
+}
+.leaflet-touch .leaflet-control-zoom {
+  border-radius: 12px;
+}
+.leaflet-touch .leaflet-control-zoom-in {
+  border-radius: 12px 12px 0 0;
+}
+.leaflet-touch .leaflet-control-zoom-out {
+  border-radius: 0 0 12px 12px;
+}
