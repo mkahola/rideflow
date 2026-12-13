@@ -71,5 +71,5 @@ export const IDLE_LIMIT_NEAR_M = 30,
 // silent rider stays on the map.
 export const GROUP_KEY = "kafferacer-group",
   RIDER_KEY = "kafferacer-rider-id",
-  GROUP_SEND_MS = 3000,
+  GROUP_SEND_MS = 1000,
   GROUP_STALE_SHOW_MS = 15 * 60 * 1000;
