@@ -26,6 +26,7 @@ import {
   overpassCameraQuery,
   streetViewUrl,
   paceNotes,
+  mergeTurnPaceNotes,
   paceNoteText,
   paceAlert,
   parseMaxspeed,
@@ -617,18 +618,18 @@ if (promptLangSelect) {
   });
 }
 let paceList = [],
-  paceFired = new Set();
-// Read at every navigation fix. Turn instructions and camera warnings have
-// priority: a pace note never interrupts speech and stays quiet near a turn.
+  paceFired = new Set(),
+  pendingPaceNotes = [];
+// Read at every navigation fix. Rally notes wait their turn if a camera or
+// other navigation message is speaking, so one alert cannot consume another.
 function updatePaceNotes(along, speedMs) {
   if (!speech.rally || along == null || !paceList.length) return;
-  const maneuvers = navSteps
-    .filter((st) => TURN_TYPES.includes(st.type))
-    .map((st) => st._startMeters);
-  const hit = paceAlert(paceList, along, speedMs, paceFired, maneuvers);
-  if (!hit) return;
+  const hit = paceAlert(paceList, along, speedMs, paceFired);
+  if (hit) pendingPaceNotes.push(hit.note);
+  if (!pendingPaceNotes.length) return;
   if ("speechSynthesis" in window && speechSynthesis.speaking) return;
-  const text = paceNoteText(hit.note, hit.distance, speech.lang);
+  const note = pendingPaceNotes.shift(),
+    text = paceNoteText(note, Math.max(0, note.at - along), speech.lang);
   if (text) speech.speak(text, { radio: true });
 }
 
@@ -2874,8 +2875,14 @@ function prepareNavProgress() {
   const coords = routeData.features[0].geometry.coordinates;
   routeCumulative = buildCumulative(coords);
   annotateStepEnds(navSteps, routeCumulative);
-  paceList = paceNotes(coords, routeCumulative);
+  paceList = mergeTurnPaceNotes(
+    paceNotes(coords, routeCumulative),
+    navSteps,
+    coords,
+    routeCumulative,
+  );
   paceFired = new Set();
+  pendingPaceNotes = [];
   return coords;
 }
 // Builds a new route from the rider's current position to the remaining

@@ -6,6 +6,8 @@ PWA: no build step, no framework.
 - Plan a route by tapping the map, searching places or importing a GPX file.
 - Voice prompts, speed display, screen wake lock, fullscreen on Android and an
   automatic night theme while riding.
+- Rally voice mode calls ORS maneuvers as graded pace notes, merging nearby
+  route-geometry bends so each corner is announced once.
 - Automatic rerouting when you leave the route; arrival announcement.
 - Route options: avoid highways, toll roads, ferries.
 - Offline app shell and cached map tiles (service worker).

@@ -1226,6 +1226,16 @@ export const PACE_LEAD_S = 7,
   PACE_MIN_CALL_M = 35,
   PACE_NEAR_TURN_M = 70,
   PACE_STRAIGHT_LATE_M = 250;
+const TURN_PACE_PARTS = new Map([
+  [0, { dir: "left", grade: 2 }],
+  [1, { dir: "right", grade: 2 }],
+  [2, { dir: "left", grade: 1 }],
+  [3, { dir: "right", grade: 1 }],
+  [4, { dir: "left", grade: 4 }],
+  [5, { dir: "right", grade: 4 }],
+  [12, { dir: "left", grade: 5 }],
+  [13, { dir: "right", grade: 5 }],
+]);
 // The note to read now, or null. `fired` (a Set of note.at) is updated: notes
 // already passed, too close to call, or next to a spoken turn instruction
 // (maneuverMeters) are marked silently so they are never read late.
@@ -1250,6 +1260,63 @@ export function paceAlert(notes, along, speedMs, fired, maneuverMeters = []) {
     return { note: n, distance: d };
   }
   return null;
+}
+
+// Add an ORS maneuver as a rally bend when the route geometry did not already
+// produce a pace note for that corner. This replaces the suppressed spoken
+// turn instruction with one rally-style call without duplicating bend notes.
+export function mergeTurnPaceNotes(notes, steps, coords, cumulative) {
+  const merged = notes.slice(),
+    total = cumulative?.[cumulative.length - 1] ?? 0;
+  for (const step of steps || []) {
+    const type = Number(step.type),
+      at = Number(step._startMeters);
+    if (!TURN_TYPES.includes(type) || !Number.isFinite(at)) continue;
+    if (
+      merged.some(
+        (note) =>
+          note.kind !== "straight" &&
+          at >= note.at - PACE_NEAR_TURN_M &&
+          at <= (note.end ?? note.at) + PACE_NEAR_TURN_M,
+      )
+    )
+      continue;
+
+    let part = TURN_PACE_PARTS.get(type);
+    if (!part && coords?.length > 1 && cumulative?.length === coords.length) {
+      // Roundabouts and U-turns do not have a left/right type in ORS. Read the
+      // route's actual bearing change around the maneuver to choose a side.
+      const before = routePointAt(
+          coords,
+          cumulative,
+          Math.max(0, at - 25),
+          { i: 0 },
+        ).bearing,
+        after = routePointAt(
+          coords,
+          cumulative,
+          Math.min(total, at + 25),
+          { i: 0 },
+        ).bearing,
+        delta = wrapDeg(after - before);
+      if (Math.abs(delta) >= 5)
+        part = {
+          dir: delta < 0 ? "left" : "right",
+          grade: type === 9 ? 0 : 3,
+        };
+    }
+    if (!part) continue;
+    merged.push({
+      at,
+      end: at,
+      kind: "turn",
+      dir: part.dir,
+      grade: part.grade,
+      mods: [],
+      parts: [{ ...part, mods: [] }],
+    });
+  }
+  return merged.sort((a, b) => a.at - b.at);
 }
 
 // Google Maps URL that opens Street View at a point (no API key needed; the
