@@ -3,7 +3,7 @@
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  Permissions-Policy: geolocation=(self), camera=(), microphone=()
+  Permissions-Policy: geolocation=(self), camera=(), microphone=(self)
 
 # The service worker and the page must always be checked for updates.
 /sw.js

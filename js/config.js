@@ -80,3 +80,5 @@ export const GROUP_KEY = "kafferacer-group",
 export const NAV_FOLLOW_MOVING = 0.01,
   NAV_FOLLOW_STILL = 0.12,
   NAV_PAN_MS = 1000; // one fix per second: a steady, linear scroll
+// Intercom on/off (kept between launches)
+export const INTERCOM_KEY = "kafferacer-intercom";

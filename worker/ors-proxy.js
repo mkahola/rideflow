@@ -407,10 +407,94 @@ export class GroupStore {
   }
 }
 
+// ---- Group ride intercom -----------------------------------------------------
+// Voice frames arrive as binary WebSocket messages: [0x01] + 640 mu-law bytes
+// (16 kHz mono, 40 ms). Each speaker's stream is levelled here, so a quiet rider
+// and a loud one come out equally loud, and sent as [0x02] + 8 bytes of the
+// speaker's rider id + mu-law bytes to every OTHER rider of the group who has
+// the intercom on. The source never gets its own voice back. Mirrors
+// js/voice-codec.js in the app.
+export const VOICE_TO_SERVER = 1,
+  VOICE_FROM_SERVER = 2,
+  VOICE_TAG_LEN = 8,
+  VOICE_FRAME = 640,
+  VOICE_FRAME_MS = 40,
+  VOICE_MAX_FRAMES_PER_S = 40; // 25 are normal; extra is abuse or a bug
+
+const MU_BIAS = 0x84;
+export function linearToMu(sample) {
+  let s = Math.max(-32768, Math.min(32767, Math.round(sample)));
+  const sign = s < 0 ? 0x80 : 0;
+  if (sign) s = -s;
+  if (s > 32635) s = 32635;
+  s += MU_BIAS;
+  let exp = 7;
+  for (let mask = 0x4000; (s & mask) === 0 && exp > 0; mask >>= 1) exp--;
+  return ~(sign | (exp << 4) | ((s >> (exp + 3)) & 0x0f)) & 0xff;
+}
+export function muToLinear(byte) {
+  const u = ~byte & 0xff,
+    s = ((((u & 0x0f) << 3) + MU_BIAS) << ((u >> 4) & 7)) - MU_BIAS;
+  return u & 0x80 ? -s : s;
+}
+
+// Automatic gain for one speaker: aims at a steady speech level. The gain
+// drops fast when someone is loud and rises slowly, silence leaves it alone,
+// and a soft limiter keeps peaks from clipping.
+export const LEVEL_TARGET = 0.08, // RMS, about -22 dBFS
+  LEVEL_GATE = 0.004, // below this a frame is background, not speech
+  LEVEL_MIN_GAIN = 0.15,
+  LEVEL_MAX_GAIN = 10,
+  LEVEL_ATTACK = 0.6,
+  LEVEL_RELEASE = 0.08,
+  LEVEL_IDLE_MS = 1500; // a new utterance starts from a fresh gain
+export class VoiceLeveler {
+  constructor() {
+    this.gain = 1;
+    this.lastAt = 0;
+  }
+  // bytes: mu-law frame -> mu-law frame at the target level
+  process(bytes, now = Date.now()) {
+    const n = bytes.length,
+      x = new Float32Array(n);
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      x[i] = muToLinear(bytes[i]) / 32768;
+      sum += x[i] * x[i];
+    }
+    const rms = Math.sqrt(sum / Math.max(1, n)),
+      fresh = now - this.lastAt > LEVEL_IDLE_MS;
+    this.lastAt = now;
+    const from = this.gain;
+    if (rms > LEVEL_GATE) {
+      const want = Math.min(
+        LEVEL_MAX_GAIN,
+        Math.max(LEVEL_MIN_GAIN, LEVEL_TARGET / rms),
+      );
+      this.gain = fresh
+        ? want
+        : this.gain +
+          (want - this.gain) *
+            (want < this.gain ? LEVEL_ATTACK : LEVEL_RELEASE);
+    }
+    const out = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      // ramp the gain over the frame so it never steps
+      let v = x[i] * (from + ((this.gain - from) * (i + 1)) / n);
+      const a = Math.abs(v);
+      if (a > 0.7) v = Math.sign(v) * (0.7 + 0.3 * Math.tanh((a - 0.7) / 0.3));
+      out[i] = linearToMu(v * 32767);
+    }
+    return out;
+  }
+}
+
 export class GroupRoom {
   constructor(state) {
     this.state = state;
     this.store = new GroupStore();
+    this.levelers = new Map(); // rider -> VoiceLeveler (in memory only)
+    this.voiceRate = new Map(); // rider -> { second, frames }
     state.blockConcurrencyWhile(async () => {
       const saved = await state.storage.list({ prefix: "r:" });
       this.store = new GroupStore([...saved.values()]);
@@ -428,7 +512,7 @@ export class GroupRoom {
       return new Response("Bad request", { status: 400 });
     const [client, server] = Object.values(new WebSocketPair());
     this.state.acceptWebSocket(server);
-    server.serializeAttachment({ rider, nick, group });
+    server.serializeAttachment({ rider, nick, group, voice: false });
     await this.state.storage.delete(`d:${rider}`); // back within the grace time
     for (const id of this.store.prune()) await this.#forget(id);
     server.send(
@@ -437,6 +521,7 @@ export class GroupRoom {
     return new Response(null, { status: 101, webSocket: client });
   }
   async webSocketMessage(ws, message) {
+    if (message instanceof ArrayBuffer) return this.#voice(ws, message);
     if (typeof message !== "string" || message.length > GROUP_MAX_MESSAGE)
       return;
     let msg;
@@ -457,8 +542,47 @@ export class GroupRoom {
       await this.state.storage.put(`r:${who.rider}`, rec);
       this.#broadcast({ t: "pos", ...rec }, who.rider);
       for (const id of this.store.prune()) await this.#forget(id);
+    } else if (msg.t === "voice") {
+      // The intercom is on for this rider: voice is accepted from and sent to
+      // them. Off again: neither.
+      ws.serializeAttachment({ ...who, voice: msg.on === true });
+      if (msg.on !== true) this.levelers.delete(who.rider);
     } else if (msg.t === "bye") {
       await this.#forget(who.rider);
+    }
+  }
+  // One voice frame from a rider: level it and pass it on to the others.
+  #voice(ws, buffer) {
+    const who = ws.deserializeAttachment(),
+      data = new Uint8Array(buffer);
+    if (
+      !who?.voice ||
+      data[0] !== VOICE_TO_SERVER ||
+      data.length < 41 ||
+      data.length > 1 + VOICE_FRAME * 2
+    )
+      return;
+    const now = Date.now(),
+      second = Math.floor(now / 1000),
+      rate = this.voiceRate.get(who.rider);
+    if (rate?.second === second) {
+      if (++rate.frames > VOICE_MAX_FRAMES_PER_S) return;
+    } else this.voiceRate.set(who.rider, { second, frames: 1 });
+    let leveler = this.levelers.get(who.rider);
+    if (!leveler) this.levelers.set(who.rider, (leveler = new VoiceLeveler()));
+    const voice = leveler.process(data.subarray(1), now),
+      out = new Uint8Array(1 + VOICE_TAG_LEN + voice.length);
+    out[0] = VOICE_FROM_SERVER;
+    for (let i = 0; i < VOICE_TAG_LEN; i++)
+      out[1 + i] = who.rider.charCodeAt(i);
+    out.set(voice, 1 + VOICE_TAG_LEN);
+    for (const other of this.state.getWebSockets()) {
+      const to = other.deserializeAttachment();
+      // never back to the speaker (any of the speaker's connections)
+      if (!to?.voice || to.rider === who.rider || !open(other)) continue;
+      try {
+        other.send(out.buffer);
+      } catch {}
     }
   }
   webSocketClose(ws, code) {
@@ -503,6 +627,8 @@ export class GroupRoom {
   }
   async #forget(rider) {
     this.store.remove(rider);
+    this.levelers.delete(rider);
+    this.voiceRate.delete(rider);
     await this.state.storage.delete(`r:${rider}`);
     this.#broadcast({ t: "left", rider }, rider);
   }

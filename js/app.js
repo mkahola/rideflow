@@ -61,6 +61,7 @@ import {
   ORS_PROXY,
   OVERPASS_DIRECT,
   REROUTE_AFTER_FIXES,
+  INTERCOM_KEY,
   NAV_FOLLOW_MOVING,
   NAV_FOLLOW_STILL,
   NAV_PAN_MS,
@@ -74,6 +75,7 @@ import { createZoomMemory } from "./zoom.js";
 import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
 import { createGroupRide } from "./group.js";
+import { createVoiceChat } from "./voice.js";
 import { initInstallPrompt, isStandalone } from "./install.js";
 import { ATTRIBUTION as MAP3D_ATTRIBUTION, createView3D } from "./map3d.js";
 const NAV_START_LABEL = '<span style="font-size:15px">➤</span>Navigate',
@@ -2154,23 +2156,82 @@ const fuel = createFuelStations({
 });
 
 // Group ride: riders of the same group see each other on the map.
+let intercomNote = "",
+  groupNote = "";
+const showGroupStatus = () => {
+  const el = $("#groupStatus");
+  if (el)
+    el.textContent = [groupNote, intercomNote].filter(Boolean).join(" · ");
+};
+// Intercom: voice frames travel over the group's WebSocket.
+const voice = createVoiceChat({
+  send: (bytes) => group.sendBinary(bytes),
+  onSpeaking: (tag, on) => group.setTalking(tag, on),
+  onTransmit: (on) => {
+    intercomNote = on ? "Intercom: talking" : "Intercom on";
+    showGroupStatus();
+  },
+});
 const group = createGroupRide({
   map,
   view3d,
   workerUrl: ORS_PROXY,
   onStatus: (text) => {
-    const el = $("#groupStatus");
-    if (el) el.textContent = text;
+    groupNote = text;
+    showGroupStatus();
   },
+  onAudio: (frame) => voice.play(frame),
 });
 {
   const idInput = $("#groupId"),
     nickInput = $("#groupNick"),
     btn = $("#groupBtn");
+  const intercomBox = $("#intercomOpt");
+  // The microphone runs only while the rider is in a group with the intercom on.
+  const syncIntercom = async () => {
+    const want = Boolean(intercomBox?.checked && group.joined);
+    if (want && !voice.active) {
+      try {
+        await voice.enable();
+        intercomNote = "Intercom on";
+      } catch (err) {
+        intercomBox.checked = false;
+        intercomNote =
+          err?.name === "NotAllowedError"
+            ? "Microphone blocked: allow it in the browser/site settings"
+            : err?.name === "NotFoundError"
+              ? "No microphone found"
+              : `Microphone not available (${err?.name || "error"})`;
+        try {
+          localStorage.setItem(INTERCOM_KEY, "0");
+        } catch {}
+      }
+    } else if (!want && voice.active) {
+      voice.disable();
+      intercomNote = "";
+    } else if (!want) intercomNote = "";
+    group.setVoice(want && voice.active);
+    showGroupStatus();
+  };
   const sync = () => {
     btn.textContent = group.joined ? "Leave" : "Join";
     idInput.disabled = nickInput.disabled = group.joined;
+    syncIntercom();
   };
+  try {
+    if (intercomBox && localStorage.getItem(INTERCOM_KEY) === "1")
+      intercomBox.checked = true;
+  } catch {}
+  intercomBox?.addEventListener("change", () => {
+    try {
+      localStorage.setItem(INTERCOM_KEY, intercomBox.checked ? "1" : "0");
+    } catch {}
+    syncIntercom();
+  });
+  // Browsers keep audio paused until the screen is touched.
+  document.addEventListener("pointerdown", () => voice.resume?.(), {
+    passive: true,
+  });
   const saved = group.saved();
   if (saved) {
     idInput.value = saved.group || "";

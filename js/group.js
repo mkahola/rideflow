@@ -59,6 +59,7 @@ export function createGroupRide({
   view3d,
   workerUrl,
   onStatus = () => {},
+  onAudio = () => {}, // a binary voice frame from the server
   WS = globalThis.WebSocket,
   now = () => Date.now(),
 }) {
@@ -72,7 +73,9 @@ export function createGroupRide({
     retry = 0,
     retryTimer = null,
     lastSent = 0,
-    lastPos = null;
+    lastPos = null,
+    voiceOn = false,
+    talking = new Set(); // rider ids that are talking
 
   const status = () => {
     if (!joined) return onStatus("");
@@ -112,6 +115,7 @@ export function createGroupRide({
         markers.set(r.rider, m);
       } else m.setLatLng([r.lat, r.lon]);
       m.getElement?.()?.classList.toggle("stale", stale);
+      m.getElement?.()?.classList.toggle("talking", talking.has(r.rider));
     }
     view3d?.setRiders(
       shown.map((r) => ({
@@ -120,12 +124,14 @@ export function createGroupRide({
         lon: r.lon,
         html: riderPinHtml(r.nick),
         stale: now() - r.ts > 2 * 60 * 1000,
+        talking: talking.has(r.rider),
       })),
     );
     status();
   }
 
   function onMessage(ev) {
+    if (typeof ev.data !== "string") return onAudio(ev.data); // a voice frame
     let msg;
     try {
       msg = JSON.parse(ev.data);
@@ -149,10 +155,12 @@ export function createGroupRide({
       ws?.close();
     } catch {}
     ws = new WS(groupSocketUrl(workerUrl, group, me, nick));
+    ws.binaryType = "arraybuffer";
     const mine = ws;
     ws.onopen = () => {
       retry = 0;
       lastSent = 0;
+      if (voiceOn) sendJson({ t: "voice", on: true });
       status();
       if (lastPos) share(lastPos[0], lastPos[1]);
     };
@@ -205,6 +213,33 @@ export function createGroupRide({
     if (persist) save();
   }
 
+  function sendJson(msg) {
+    try {
+      if (ws?.readyState === 1) ws.send(JSON.stringify(msg));
+    } catch {}
+  }
+  // The intercom is on for this rider: the server then sends the other riders'
+  // voices here and accepts this rider's.
+  function setVoice(on) {
+    voiceOn = Boolean(on);
+    sendJson({ t: "voice", on: voiceOn });
+  }
+  // A binary message (a voice frame) to the group; false when not connected.
+  function sendBinary(bytes) {
+    if (!joined || ws?.readyState !== 1) return false;
+    try {
+      ws.send(bytes);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  // Which riders are talking (by the start of their rider id): shown as a ring.
+  function setTalking(tag, on) {
+    const ids = [...riders.keys()].filter((id) => id.startsWith(tag));
+    for (const id of ids) on ? talking.add(id) : talking.delete(id);
+    if (ids.length) render();
+  }
   // Called with every GPS fix; sends at most one position per GROUP_SEND_MS.
   function share(lat, lon) {
     lastPos = [lat, lon];
@@ -261,6 +296,9 @@ export function createGroupRide({
     saveDraft,
     wake,
     bye,
+    setVoice,
+    sendBinary,
+    setTalking,
     riders,
     get joined() {
       return joined;

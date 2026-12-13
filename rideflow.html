@@ -101,6 +101,10 @@
               autocomplete="off"
             /><button id="groupBtn" type="button">Join</button>
           </div>
+          <label class="intercomopt" for="intercomOpt"
+            ><input type="checkbox" id="intercomOpt" /> Intercom (voice chat in
+            the group)</label
+          >
           <div class="groupstatus" id="groupStatus" role="status"></div>
         </div>
         <div class="startaddressrow" id="startAddressRow" hidden>
@@ -305,9 +309,14 @@
             Kafferacer's relay on Cloudflare, which keeps only your most recent
             position (no history) and shows it to everyone who has joined the
             same group name. Anyone who knows the group name can see the group.
-            Press Leave to stop sharing and delete your position from the relay;
-            a position is also deleted automatically after 30 minutes without
-            updates.
+            With the optional Intercom switched on, your voice is also streamed
+            live to the other riders of the group through the same relay, only
+            while you are speaking (the app detects speech). The relay only
+            passes the sound on: it is not recorded or stored. Your own voice is
+            never sent back to you. The microphone is used only while you are in
+            a group with the Intercom on. Press Leave to stop sharing and delete
+            your position from the relay; a position is also deleted
+            automatically after 30 minutes without updates.
           </p>
           <h3>2. Requests the app makes to work</h3>
           <p>

@@ -44,6 +44,15 @@ Object (`GroupRoom`) per group keeps each rider's latest `{ rider, nick, group,
 lat, lon, ts }`. When a rider connects, the Worker pushes all riders of the
 group, then every update. Leaving (or 30 min of silence) removes the rider.
 
+**Intercom.** Tick _Intercom_ in the group box (needs the microphone). Voice is
+sent as 16 kHz mu-law frames of 40 ms over the same WebSocket, only while you
+speak: a voice activity detector (`js/voice-codec.js`, high-passed level over an
+adaptive noise floor, 400 ms hang time, 120 ms lead-in) gates the microphone.
+The Durable Object levels each speaker's stream to a steady volume
+(`VoiceLeveler` in `worker/ors-proxy.js`) and sends it to every other rider with
+the intercom on, never back to the speaker. The ring around a rider's circle
+pulses while they talk. Nothing is recorded.
+
 Worker setup: `wrangler.jsonc` needs the `GROUPS` Durable Object binding and
 the `new_sqlite_classes: ["GroupRoom"]` migration (see `worker/wrangler.jsonc`),
 then `npx wrangler deploy`. `ALLOWED_ORIGINS` also guards the WebSocket.

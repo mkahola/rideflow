@@ -600,7 +600,8 @@ function fakeRoom() {
         sent: [],
         att: null,
         send(m) {
-          this.sent.push(JSON.parse(m));
+          if (typeof m === "string") this.sent.push(JSON.parse(m));
+          else (this.audio ??= []).push(new Uint8Array(m));
         },
         serializeAttachment(a) {
           this.att = a;
@@ -792,4 +793,192 @@ test("worker routes /group/<id>/ws to the group's Durable Object, origin and id 
     env(),
   );
   assert.equal(none.status, 503, "binding missing");
+});
+
+// ---- Intercom ---------------------------------------------------------------
+import {
+  VoiceLeveler,
+  LEVEL_TARGET,
+  VOICE_FRAME,
+  VOICE_TO_SERVER,
+  VOICE_FROM_SERVER,
+  VOICE_TAG_LEN,
+  VOICE_MAX_FRAMES_PER_S,
+  linearToMu as srvLinearToMu,
+  muToLinear as srvMuToLinear,
+} from "../worker/ors-proxy.js";
+import * as clientCodec from "../js/voice-codec.js";
+
+// a sine wave frame at the given RMS, as mu-law bytes
+const tone = (rms, hz = 300) =>
+  Uint8Array.from({ length: VOICE_FRAME }, (_, i) =>
+    srvLinearToMu(
+      Math.sin((2 * Math.PI * hz * i) / 16000) * rms * Math.SQRT2 * 32768,
+    ),
+  );
+const rmsOf = (bytes) =>
+  Math.sqrt(
+    bytes.reduce((a, b) => a + (srvMuToLinear(b) / 32768) ** 2, 0) /
+      bytes.length,
+  );
+
+test("the server's mu-law codec is the same as the app's", () => {
+  for (let s = -32768; s <= 32767; s += 13) {
+    assert.equal(srvLinearToMu(s), clientCodec.linearToMu(s), `encode ${s}`);
+  }
+  for (let b = 0; b < 256; b++)
+    assert.equal(srvMuToLinear(b), clientCodec.muToLinear(b), `decode ${b}`);
+  assert.equal(clientCodec.VOICE_FRAME, VOICE_FRAME);
+});
+
+test("leveler: quiet and loud speakers come out at the same level, silence is left alone", () => {
+  let now = 1_000_000;
+  const settle = (rms) => {
+    const lv = new VoiceLeveler();
+    let out;
+    for (let i = 0; i < 40; i++) out = lv.process(tone(rms), (now += 40));
+    return { out, lv };
+  };
+  const quiet = settle(0.012),
+    loud = settle(0.4);
+  assert.ok(
+    Math.abs(rmsOf(quiet.out) - LEVEL_TARGET) < 0.012,
+    `quiet ${rmsOf(quiet.out)}`,
+  );
+  assert.ok(
+    Math.abs(rmsOf(loud.out) - LEVEL_TARGET) < 0.012,
+    `loud ${rmsOf(loud.out)}`,
+  );
+  // background noise below the gate gets no boost
+  const hiss = settle(0.001);
+  assert.ok(rmsOf(hiss.out) < 0.0025, "hiss is not amplified");
+  assert.equal(hiss.lv.gain, 1);
+  // peaks never clip: even a very loud frame stays inside the mu-law range
+  const lv = new VoiceLeveler();
+  const shout = lv.process(tone(0.7), (now += 40));
+  assert.ok(Math.max(...shout.map((b) => Math.abs(srvMuToLinear(b)))) <= 32124);
+  // The gain falls faster than it rises: one frame moves it this share of the
+  // way to what the new level needs.
+  const share = (first, second) => {
+    const lv = new VoiceLeveler();
+    for (let i = 0; i < 40; i++) lv.process(tone(first), (now += 40));
+    const g0 = lv.gain;
+    lv.process(tone(second), (now += 40));
+    return (lv.gain - g0) / (LEVEL_TARGET / second - g0);
+  };
+  assert.ok(Math.abs(share(0.02, 0.2) - 0.6) < 0.05, "louder: fast attack");
+  assert.ok(Math.abs(share(0.2, 0.02) - 0.08) < 0.02, "quieter: slow release");
+});
+
+async function intercomRoom() {
+  const t = fakeRoom();
+  const R = globalThis.Response;
+  globalThis.Response = class extends R {
+    constructor(body, init) {
+      if (init?.status === 101) {
+        super(null, { status: 200 });
+        Object.defineProperty(this, "status", { value: 101 });
+      } else super(body, init);
+    }
+  };
+  const join = async (rider, nick, voice) => {
+    await t.room.fetch(
+      new Request(`https://x/group/ride-1/ws?rider=${rider}&nick=${nick}`, {
+        headers: { Upgrade: "websocket" },
+      }),
+    );
+    const ws = t.sockets.at(-1);
+    if (voice)
+      await t.room.webSocketMessage(
+        ws,
+        JSON.stringify({ t: "voice", on: true }),
+      );
+    return ws;
+  };
+  return { ...t, join, done: () => (globalThis.Response = R) };
+}
+const frame = (rms = 0.05) => {
+  const f = new Uint8Array(1 + VOICE_FRAME);
+  f[0] = VOICE_TO_SERVER;
+  f.set(tone(rms), 1);
+  return f.buffer;
+};
+
+test("intercom: a voice frame reaches the other riders with the intercom on, never its source", async () => {
+  const t = await intercomRoom();
+  try {
+    const anna = await t.join("rider-aaaa1111", "Anna", true),
+      ben = await t.join("rider-bbbb2222", "Ben", true),
+      cat = await t.join("rider-cccc3333", "Cat", true),
+      dan = await t.join("rider-dddd4444", "Dan", false); // intercom off
+    await t.room.webSocketMessage(anna, frame());
+    assert.equal(anna.audio, undefined, "not sent back to the speaker");
+    assert.equal(
+      dan.audio,
+      undefined,
+      "not sent to a rider with the intercom off",
+    );
+    for (const other of [ben, cat]) {
+      assert.equal(other.audio.length, 1);
+      const out = other.audio[0];
+      assert.equal(out[0], VOICE_FROM_SERVER);
+      assert.equal(
+        String.fromCharCode(...out.slice(1, 1 + VOICE_TAG_LEN)),
+        "rider-aa",
+      );
+      assert.equal(out.length, 1 + VOICE_TAG_LEN + VOICE_FRAME);
+    }
+    // the stream is normalized on the way
+    assert.ok(
+      Math.abs(rmsOf(ben.audio[0].slice(1 + VOICE_TAG_LEN)) - LEVEL_TARGET) <
+        0.015,
+    );
+    // a rider with the intercom off cannot speak into the group
+    await t.room.webSocketMessage(dan, frame());
+    assert.equal(anna.audio, undefined);
+    assert.equal(ben.audio.length, 1);
+    // switching it off stops the stream to that rider
+    await t.room.webSocketMessage(
+      cat,
+      JSON.stringify({ t: "voice", on: false }),
+    );
+    await t.room.webSocketMessage(ben, frame());
+    assert.equal(cat.audio.length, 1, "nothing new for Cat");
+    assert.equal(anna.audio.length, 1, "Anna hears Ben");
+    // bad frames are ignored
+    const bad = new Uint8Array(5);
+    await t.room.webSocketMessage(ben, bad.buffer);
+    const wrongType = new Uint8Array(frame());
+    wrongType[0] = 9;
+    await t.room.webSocketMessage(ben, wrongType.buffer);
+    assert.equal(anna.audio.length, 1);
+  } finally {
+    t.done();
+  }
+});
+
+test("intercom: a rider's other connection does not hear their own voice, and the frame rate is capped", async () => {
+  const t = await intercomRoom();
+  try {
+    const a1 = await t.join("rider-aaaa1111", "Anna", true),
+      a2 = await t.join("rider-aaaa1111", "Anna", true), // second tab/phone
+      ben = await t.join("rider-bbbb2222", "Ben", true);
+    const realNow = Date.now;
+    Date.now = () => 5_000_000;
+    try {
+      for (let i = 0; i < VOICE_MAX_FRAMES_PER_S + 20; i++)
+        await t.room.webSocketMessage(a1, frame());
+    } finally {
+      Date.now = realNow;
+    }
+    assert.equal(a2.audio, undefined);
+    assert.equal(a1.audio, undefined);
+    assert.equal(
+      ben.audio.length,
+      VOICE_MAX_FRAMES_PER_S,
+      "capped at the limit",
+    );
+  } finally {
+    t.done();
+  }
 });

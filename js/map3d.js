@@ -519,7 +519,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     if (!ml || !ready) return;
     for (const r of riders) {
       const el = document.createElement("div");
-      el.className = `group-pin cam3d${r.stale ? " stale" : ""}`;
+      el.className = `group-pin cam3d${r.stale ? " stale" : ""}${r.talking ? " talking" : ""}`;
       el.innerHTML = r.html || "";
       riderPins.push(
         new gl.Marker({

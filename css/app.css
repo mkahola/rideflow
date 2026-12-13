@@ -1770,3 +1770,40 @@ body.navigation-active .mutebtn {
 .leaflet-touch .leaflet-control-zoom-out {
   border-radius: 0 0 12px 12px;
 }
+
+/* Intercom: a rider who is talking gets a pulsing ring */
+.group-pin.talking .gr-dot {
+  animation: gr-talk 0.9s ease-out infinite;
+}
+@keyframes gr-talk {
+  from {
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.35),
+      0 0 0 0 rgba(40, 123, 224, 0.75);
+  }
+  to {
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.35),
+      0 0 0 16px rgba(40, 123, 224, 0);
+  }
+}
+.groupbox .intercomopt {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  text-align: left;
+  font: 600 12px "DM Sans";
+  color: var(--ink);
+  cursor: pointer;
+}
+.groupbox .intercomopt input {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--green);
+}
