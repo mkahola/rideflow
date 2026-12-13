@@ -37,6 +37,7 @@ import {
   paceNoteText,
   paceAlert,
   paceGrade,
+  mergeTurnPaceNotes,
   streetViewUrl,
 } from "../js/nav-core.js";
 
@@ -1074,4 +1075,42 @@ test("streetViewUrl opens Google Street View at the waypoint", () => {
     streetViewUrl(60.1699, 24.9384),
     "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=60.169900,24.938400",
   );
+});
+
+test("rally notes: every kind of turn and roundabout maneuver is called", () => {
+  // A dead straight 1 km route, so the geometry gives no bend notes of its own
+  // and every call comes from the maneuver.
+  const coords = Array.from({ length: 101 }, (_, i) => [24, 60 + i * 0.00009]),
+    cum = buildCumulative(coords);
+  const call = (type) => {
+    const notes = mergeTurnPaceNotes(
+      [],
+      [{ type, _startMeters: 500 }],
+      coords,
+      cum,
+    );
+    return notes.map((n) => paceNoteText(n, 100, "en"));
+  };
+  assert.deepEqual(call(0), ["100, left 2"]);
+  assert.deepEqual(call(1), ["100, right 2"]);
+  assert.deepEqual(call(2), ["100, left 1"], "sharp left");
+  assert.deepEqual(call(3), ["100, right 1"], "sharp right");
+  assert.deepEqual(call(4), ["100, left 4"], "slight left");
+  assert.deepEqual(call(5), ["100, right 4"], "slight right");
+  assert.deepEqual(call(12), ["100, left 5"], "keep left");
+  assert.deepEqual(call(13), ["100, right 5"], "keep right");
+  assert.deepEqual(
+    call(7),
+    ["100, roundabout ahead"],
+    "a roundabout taken straight through is called too",
+  );
+  const fi = mergeTurnPaceNotes(
+    [],
+    [{ type: 7, _startMeters: 500 }],
+    coords,
+    cum,
+  );
+  assert.equal(paceNoteText(fi[0], 100, "fi"), "100, liikenneympyrä suoraan");
+  assert.deepEqual(call(6), [], "straight on and arrival are not bends");
+  assert.deepEqual(call(10), []);
 });

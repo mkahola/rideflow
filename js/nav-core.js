@@ -1205,6 +1205,8 @@ export function paceNotes(coords, cumulative) {
 
 const PACE_FI = {
   straight: "Kutosta pyytää ja puita!",
+  roundabout: "liikenneympyrä",
+  ahead: "suoraan",
   left: "vasen",
   right: "oikea",
   hairpin: "takapiikki",
@@ -1219,12 +1221,14 @@ export function paceNoteText(note, distance, lang = "en") {
   if (note.kind === "straight") return fi ? PACE_FI.straight : "";
   const w = (k) => (fi ? PACE_FI[k] : k),
     part = (p) =>
-      [
-        p.grade === 0
-          ? `${w(p.dir)} ${w("hairpin")}`
-          : `${w(p.dir)} ${p.grade}`,
-        ...p.mods.map(w),
-      ].join(" ");
+      p.dir === "straight"
+        ? `${w("roundabout")} ${w("ahead")}`
+        : [
+            p.grade === 0
+              ? `${w(p.dir)} ${w("hairpin")}`
+              : `${w(p.dir)} ${p.grade}`,
+            ...p.mods.map(w),
+          ].join(" ");
   const d =
     distance >= 100
       ? Math.round(distance / 50) * 50
@@ -1298,24 +1302,21 @@ export function mergeTurnPaceNotes(notes, steps, coords, cumulative) {
     if (!part && coords?.length > 1 && cumulative?.length === coords.length) {
       // Roundabouts and U-turns do not have a left/right type in ORS. Read the
       // route's actual bearing change around the maneuver to choose a side.
-      const before = routePointAt(
-          coords,
-          cumulative,
-          Math.max(0, at - 25),
-          { i: 0 },
-        ).bearing,
-        after = routePointAt(
-          coords,
-          cumulative,
-          Math.min(total, at + 25),
-          { i: 0 },
-        ).bearing,
+      const before = routePointAt(coords, cumulative, Math.max(0, at - 25), {
+          i: 0,
+        }).bearing,
+        after = routePointAt(coords, cumulative, Math.min(total, at + 25), {
+          i: 0,
+        }).bearing,
         delta = wrapDeg(after - before);
       if (Math.abs(delta) >= 5)
         part = {
           dir: delta < 0 ? "left" : "right",
           grade: type === 9 ? 0 : 3,
         };
+      // Straight through a roundabout: still called, there is something to
+      // give way to and the exit is not the first one.
+      else if (type === 7) part = { dir: "straight", grade: 0 };
     }
     if (!part) continue;
     merged.push({

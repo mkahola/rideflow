@@ -592,6 +592,57 @@ test("rally prompts: turn instructions stay on the banner, not spoken", async ()
   els["#promptLang"].listeners.change();
 });
 
+for (const lang of ["en-rally", "fi-rally"])
+  test(`${lang}: the voice says only pace notes and warnings, through reroute and arrival`, async () => {
+    if (body.classes.has("navigation-active")) els["#navigateBtn"].onclick();
+    els["#promptLang"].value = lang;
+    els["#promptLang"].listeners.change();
+    Object.assign(stubGps, { latitude: 60.0, longitude: 24.0 });
+    mapHandlers.click({ latlng: { lat: 60.0, lng: 24.025 } });
+    mapHandlers.click({ latlng: { lat: 60.0, lng: 24.05 } });
+    await sleep(700);
+    spoken.length = 0;
+    els["#navigateBtn"].onclick();
+    await sleep(200);
+    assert.ok(body.classes.has("navigation-active"), "navigation starts");
+    for (const lon of [24.001, 24.02, 24.0225, 24.0238, 24.0246, 24.0262])
+      fix(lon); // along the route, past the turn
+    // An earlier test rerouted a moment ago: skip past the reroute cooldown.
+    const realNow = Date.now;
+    Date.now = () => realNow() + 10 * 60 * 1000;
+    for (let i = 0; i < 5; i++) fix(24.03, 60.01); // off the route: reroute
+    await sleep(100);
+    fix(24.03, 60.01);
+    fix(24.0499, 60.0); // arrival
+    await sleep(50);
+    Date.now = realNow;
+    assert.ok(
+      spoken.some((t) => /off route|reitiltä|reitin/i.test(t)),
+      `the off route warning is spoken: ${spoken.join(" | ")}`,
+    );
+    // Pace notes read "<distance>, <direction> <grade>"; the warnings are the
+    // camera warnings, off route and the missing signal.
+    const allowed = (t) =>
+      /^\d+, /.test(t) ||
+      /camera|kamera/i.test(t) ||
+      /off route|reitiltä|reitin/i.test(t);
+    const stray = spoken.filter((t) => !allowed(t));
+    assert.deepEqual(
+      stray,
+      [],
+      `only bend notes and warnings: ${spoken.join(" | ")}`,
+    );
+    assert.ok(
+      !spoken.some((t) =>
+        /New route|arrived|Rerout|Uusi reitti|perillä|Lasketaan/i.test(t),
+      ),
+      "no reroute, new route or arrival speech",
+    );
+    els["#navigateBtn"].onclick();
+    els["#promptLang"].value = "en";
+    els["#promptLang"].listeners.change();
+  });
+
 test("tapping a fuel station asks, then navigates there (replacing a ride)", async () => {
   await import("../js/app.js");
   await sleep(20);

@@ -2677,7 +2677,7 @@ function onNavPosition(pos) {
   } else if (offRouteActive && onRouteFixes >= 2) {
     offRouteActive = false;
     offRouteFixes = 0;
-    speech.speak(navPrompt("backOnRouteSpeech", speech.lang));
+    speech.speakInfo(navPrompt("backOnRouteSpeech", speech.lang));
   }
   if (
     offRouteActive &&
@@ -2719,7 +2719,7 @@ function onNavPosition(pos) {
         speech.lang,
       );
       $("#navDistance").textContent = navPrompt("arrivedSub", speech.lang);
-      speech.speak(navPrompt("arrivedSpeech", speech.lang));
+      speech.speakInfo(navPrompt("arrivedSpeech", speech.lang));
       arrivalTimer = setTimeout(() => {
         arrivalTimer = null;
         if (navActive && arrived) endRide();
@@ -2899,7 +2899,7 @@ async function rerouteFrom(lat, lon) {
   rerouting = true;
   const previous = routeData;
   notify(navPrompt("rerouteToast", speech.lang));
-  speech.speak(navPrompt("rerouteSpeech", speech.lang));
+  speech.speakInfo(navPrompt("rerouteSpeech", speech.lang));
   try {
     const here = {
       name: "My location",
@@ -2926,7 +2926,7 @@ async function rerouteFrom(lat, lon) {
     loadCameras();
     draw(false);
     prepareNavProgress();
-    speech.speak(navPrompt("newRouteSpeech", speech.lang));
+    speech.speakInfo(navPrompt("newRouteSpeech", speech.lang));
     notify(navPrompt("newRouteToast", speech.lang));
   } catch (e) {
     notify(

@@ -28,6 +28,12 @@ export function createSpeech({ isMuted }) {
     speakTurn(text) {
       if (!speech.rally) speech.speak(text);
     },
+    // Navigation news that is not a warning (back on route, rerouting, new
+    // route, arrival). The rally modes say nothing of it: there the voice is for
+    // the pace notes and the warnings only (cameras, off route, no signal).
+    speakInfo(text) {
+      if (!speech.rally) speech.speak(text);
+    },
     // { radio: true } plays the pace note over the rally car intercom.
     speak(text, { radio = false } = {}) {
       if (isMuted() || !("speechSynthesis" in window)) return;
