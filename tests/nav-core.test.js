@@ -792,6 +792,14 @@ test("cameraApplies: only cameras the rider drives towards, on the right lane", 
   assert.equal(cameraApplies({ direction: 180 }, 40), true);
   assert.equal(cameraApplies({ direction: 180 }, 180), false, "driving away");
   assert.equal(cameraApplies({ direction: 180 }, 100), false);
+  assert.equal(cameraApplies({ direction: 180 }, 60), false, "at an angle");
+  assert.equal(cameraApplies({ direction: 180 }, 340), true, "20 degrees off");
+  assert.equal(cameraApplies({ direction: 180 }, 90), false, "a crossing road");
+  assert.equal(
+    cameraApplies({ right: 30 }, 0),
+    false,
+    "another road to the right",
+  );
   // no direction tag: it must not be on the other (left) side of the road
   assert.equal(cameraApplies({ right: 4 }, 0), true, "right lane");
   assert.equal(cameraApplies({ right: -1.5 }, 0), true, "within the slack");

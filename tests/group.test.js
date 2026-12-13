@@ -34,6 +34,7 @@ globalThis.L = {
     return m;
   },
 };
+const { GROUP_SEND_MS } = await import("../js/config.js");
 const {
   createGroupRide,
   cleanGroupId,
@@ -180,7 +181,7 @@ test("join validates, connects, shows pushed riders and live updates, leave clea
   assert.equal(JSON.parse(store["kafferacer-group"]).joined, false);
 });
 
-test("position is sent at most every 3 s, only while connected, and on connect", () => {
+test("position is sent at most every GROUP_SEND_MS, only while connected, and on connect", () => {
   const clock = { t: 5_000_000 };
   const { g } = make(clock);
   g.share(60, 24); // not joined: nothing
@@ -190,10 +191,10 @@ test("position is sent at most every 3 s, only while connected, and on connect",
   assert.equal(ws.sent.length, 0);
   ws.open(); // sends the last known fix at once
   assert.deepEqual(ws.sent, [{ t: "pos", lat: 60.1, lon: 24.1 }]);
-  clock.t += 1000;
+  clock.t += GROUP_SEND_MS / 2;
   g.share(60.2, 24.2);
   assert.equal(ws.sent.length, 1, "throttled");
-  clock.t += 3000;
+  clock.t += GROUP_SEND_MS;
   g.share(60.3, 24.3);
   assert.deepEqual(ws.sent.at(-1), { t: "pos", lat: 60.3, lon: 24.3 });
 });

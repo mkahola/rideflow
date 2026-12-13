@@ -856,16 +856,28 @@ export function camerasFromOverpass(data) {
 }
 
 // Is this camera one the rider is driving TOWARDS (and so one to warn about)?
-// A camera faces the traffic it photographs, so with a direction tag the rider
-// must travel roughly against it. Without one, the camera has to be on the
-// rider's own side of the road (the right lane), not on the other carriageway:
-// `right` is how many metres to the right of the travel line it stands
-// (negative = left), judged with a few metres of slack for GPS and OSM error.
-export const CAMERA_SIDE_SLACK_M = 3;
+// Two things must hold. The camera stands on the right side of the road, as
+// they always do where traffic keeps right: `right` is how many metres to the
+// right of the travel line it stands (negative = left), with a couple of metres
+// of slack for GPS and map errors. And with a direction tag, the camera faces
+// the traffic it photographs, so the rider must travel roughly against it.
+export const CAMERA_SIDE_SLACK_M = 2;
+// A tagged camera counts as facing the rider when the rider's heading is within
+// this many degrees of straight at it (OSM directions are only approximate).
+export const CAMERA_FACING_TOL_DEG = 45;
+// An untagged camera further than this from the travel line is on another road.
+export const CAMERA_MAX_SIDE_M = 15;
 export function cameraApplies(cam, heading, slackM = CAMERA_SIDE_SLACK_M) {
+  // Traffic keeps right and the cameras stand on the right side of the road,
+  // so one on the left (the other carriageway) never concerns the rider, tagged
+  // or not. A few metres of slack cover GPS and map errors.
+  if (
+    Number.isFinite(cam?.right) &&
+    (cam.right < -slackM || cam.right > CAMERA_MAX_SIDE_M)
+  )
+    return false;
   if (Number.isFinite(cam?.direction) && Number.isFinite(heading))
-    return angleDiff(heading, cam.direction + 180) <= 90;
-  if (Number.isFinite(cam?.right)) return cam.right >= -slackM;
+    return angleDiff(heading, cam.direction + 180) <= CAMERA_FACING_TOL_DEG;
   return true;
 }
 
