@@ -227,3 +227,16 @@ test("rider pin CSS leaves the marker's own position alone (Leaflet/MapLibre use
   const rule = /\n\.group-pin \{([^}]*)\}/.exec(css)[1];
   assert.doesNotMatch(rule.replace(/\/\*[\s\S]*?\*\//g, ""), /position\s*:/);
 });
+
+test("bye on page close tells the server, only while connected", () => {
+  const { g } = make({ t: 1 });
+  g.bye(); // not joined
+  g.join("ride-1", "Mika");
+  const ws = FakeWS.all[0];
+  g.bye(); // still connecting
+  assert.equal(ws.sent.length, 0);
+  ws.open();
+  g.bye();
+  assert.deepEqual(ws.sent.at(-1), { t: "bye" });
+  assert.equal(g.joined, true, "the saved group is kept for the next start");
+});

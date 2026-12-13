@@ -2185,6 +2185,8 @@ const group = createGroupRide({
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) group.wake();
   });
+  // Closing the app leaves the group; opening it again rejoins the saved one.
+  window.addEventListener("pagehide", () => group.bye());
 }
 
 // Distance to the finish in km, in the box next to the speed (navigation only).

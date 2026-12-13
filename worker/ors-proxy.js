@@ -348,6 +348,10 @@ const RIDER_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 export const GROUP_MAX_RIDERS = 30;
 export const GROUP_STALE_MS = 30 * 60 * 1000; // dropped after 30 min of silence
 const GROUP_MAX_MESSAGE = 300;
+// A rider whose connection is gone is removed after this, unless it comes
+// back (a tunnel, a bad cell); closing the app or pressing Leave is faster.
+export const GROUP_LEAVE_GRACE_MS = 20 * 1000;
+const open = (ws) => ws.readyState !== 2 && ws.readyState !== 3;
 
 export function cleanNick(s) {
   const nick = String(s ?? "")
@@ -425,6 +429,7 @@ export class GroupRoom {
     const [client, server] = Object.values(new WebSocketPair());
     this.state.acceptWebSocket(server);
     server.serializeAttachment({ rider, nick, group });
+    await this.state.storage.delete(`d:${rider}`); // back within the grace time
     for (const id of this.store.prune()) await this.#forget(id);
     server.send(
       JSON.stringify({ t: "snapshot", riders: this.store.snapshot(rider) }),
@@ -460,6 +465,41 @@ export class GroupRoom {
     try {
       ws.close(code || 1000);
     } catch {}
+    return this.#dropped(ws);
+  }
+  webSocketError(ws) {
+    return this.#dropped(ws);
+  }
+  // The app was closed or lost its connection: the rider leaves the group
+  // after a short grace time, unless it connects again by then.
+  async #dropped(ws) {
+    const who = ws.deserializeAttachment();
+    if (!who || this.#connected(who.rider, ws)) return;
+    const due = Date.now() + GROUP_LEAVE_GRACE_MS;
+    await this.state.storage.put(`d:${who.rider}`, due);
+    await this.state.storage.setAlarm(due);
+  }
+  #connected(rider, except) {
+    return this.state
+      .getWebSockets()
+      .some(
+        (w) =>
+          w !== except && open(w) && w.deserializeAttachment()?.rider === rider,
+      );
+  }
+  async alarm() {
+    const now = Date.now();
+    let next = 0;
+    for (const [key, due] of await this.state.storage.list({ prefix: "d:" })) {
+      const rider = key.slice(2);
+      if (this.#connected(rider)) {
+        await this.state.storage.delete(key);
+      } else if (due <= now) {
+        await this.state.storage.delete(key);
+        await this.#forget(rider);
+      } else next = next ? Math.min(next, due) : due;
+    }
+    if (next) await this.state.storage.setAlarm(next);
   }
   async #forget(rider) {
     this.store.remove(rider);

@@ -524,6 +524,7 @@ import {
   GroupRoom,
   GROUP_MAX_RIDERS,
   GROUP_STALE_MS,
+  GROUP_LEAVE_GRACE_MS,
   cleanNick,
 } from "../worker/ors-proxy.js";
 
@@ -574,9 +575,13 @@ function fakeRoom() {
   const storage = new Map();
   const sockets = [];
   const state = {
+    alarm: 0,
     storage: {
-      async list() {
-        return new Map(storage);
+      async list({ prefix = "" } = {}) {
+        return new Map([...storage].filter(([k]) => k.startsWith(prefix)));
+      },
+      async setAlarm(t) {
+        state.alarm = t;
       },
       async put(k, v) {
         storage.set(k, v);
@@ -610,7 +615,7 @@ function fakeRoom() {
     }
   };
   const OrigResponse = Response;
-  return { room: new GroupRoom(state), sockets, storage, OrigResponse };
+  return { room: new GroupRoom(state), sockets, storage, state, OrigResponse };
 }
 
 test("group room: new rider is pushed all riders, then live updates; bye removes", async () => {
@@ -677,6 +682,72 @@ test("group room: new rider is pushed all riders, then live updates; bye removes
     assert.deepEqual(a.sent.at(-1), { t: "left", rider: "rider-bbbb" });
     assert.ok(!storage.has("r:rider-bbbb"));
   } finally {
+    globalThis.Response = R;
+  }
+});
+
+test("group room: a closed app leaves after the grace time, a quick reconnect does not", async () => {
+  const { room, sockets, storage, state } = fakeRoom();
+  const R = globalThis.Response;
+  globalThis.Response = class extends R {
+    constructor(body, init) {
+      if (init?.status === 101) {
+        super(null, { status: 200 });
+        Object.defineProperty(this, "status", { value: 101 });
+      } else super(body, init);
+    }
+  };
+  const realNow = Date.now;
+  let t = 1_000_000;
+  Date.now = () => t;
+  try {
+    const connect = (rider, nick) =>
+      room.fetch(
+        new Request(`https://x/group/ride-1/ws?rider=${rider}&nick=${nick}`, {
+          headers: { Upgrade: "websocket" },
+        }),
+      );
+    await connect("rider-aaaa", "Anna");
+    await connect("rider-bbbb", "Ben");
+    const [a, b] = sockets;
+    await room.webSocketMessage(
+      a,
+      JSON.stringify({ t: "pos", lat: 60, lon: 24 }),
+    );
+    // Anna closes the app: still there during the grace time
+    a.readyState = 3;
+    await room.webSocketClose(a, 1001);
+    assert.equal(state.alarm, t + GROUP_LEAVE_GRACE_MS);
+    t += 5000;
+    await room.alarm();
+    assert.ok(storage.has("r:rider-aaaa"), "still in the group");
+    assert.equal(
+      state.alarm,
+      1_000_000 + GROUP_LEAVE_GRACE_MS,
+      "alarm kept for later",
+    );
+    // after the grace time she is removed and the others are told
+    t += GROUP_LEAVE_GRACE_MS;
+    await room.alarm();
+    assert.ok(!storage.has("r:rider-aaaa"));
+    assert.deepEqual(b.sent.at(-1), { t: "left", rider: "rider-aaaa" });
+    // Ben drops, but reconnects within the grace time
+    await room.webSocketMessage(
+      b,
+      JSON.stringify({ t: "pos", lat: 61, lon: 25 }),
+    );
+    b.readyState = 3;
+    await room.webSocketClose(b, 1006);
+    await connect("rider-bbbb", "Ben");
+    t += GROUP_LEAVE_GRACE_MS + 1;
+    await room.alarm();
+    assert.ok(storage.has("r:rider-bbbb"), "reconnected rider stays");
+    assert.ok(
+      ![...storage.keys()].some((k) => k.startsWith("d:")),
+      "nothing pending",
+    );
+  } finally {
+    Date.now = realNow;
     globalThis.Response = R;
   }
 });

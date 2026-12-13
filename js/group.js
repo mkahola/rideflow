@@ -224,6 +224,13 @@ export function createGroupRide({
       return null;
     }
   }
+  // The page is being closed: tell the server right away, so the others stop
+  // seeing this rider (the server also drops riders whose connection is gone).
+  function bye() {
+    try {
+      if (joined && ws?.readyState === 1) ws.send(JSON.stringify({ t: "bye" }));
+    } catch {}
+  }
   // Back from the background: phones drop sockets, so reconnect if needed.
   function wake() {
     if (joined && ws?.readyState !== 1 && ws?.readyState !== 0) connect();
@@ -238,6 +245,7 @@ export function createGroupRide({
     share,
     saved,
     wake,
+    bye,
     riders,
     get joined() {
       return joined;
