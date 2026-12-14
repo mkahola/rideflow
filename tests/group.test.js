@@ -259,3 +259,20 @@ test("typed group and nickname are remembered before joining, joined state is ke
   assert.equal(g.saved().group.length, 32);
   assert.equal(g.saved().nick.length, 20);
 });
+
+test("group names and nicknames accept scandinavian letters (UTF-8)", () => {
+  assert.equal(cleanGroupId("Äijät Öljyllä"), "äijät-öljyllä");
+  assert.equal(cleanGroupId("Kesäajo Åland!"), "kesäajo-åland");
+  assert.equal(cleanGroupId("ÖÄÅ"), "öäå");
+  assert.equal(cleanGroupId("ö"), "", "still at least 3 characters");
+  // decomposed "ä" (a + combining diaeresis) is the same group as "ä"
+  assert.equal(cleanGroupId("ka\u0308ytto\u0308"), "käyttö");
+  assert.equal(cleanGroupId("Group-1"), "group-1");
+  assert.equal(Array.from(cleanGroupId("ä".repeat(40))).length, 32);
+  assert.equal(cleanNickname("Pekka Päivärinta"), "Pekka Päivärinta");
+  assert.equal(Array.from(cleanNickname("ö".repeat(30))).length, 20);
+  assert.equal(
+    groupSocketUrl("https://p.workers.dev", "käyttö", "r1", "Jäätelö"),
+    "wss://p.workers.dev/group/k%C3%A4ytt%C3%B6/ws?rider=r1&nick=J%C3%A4%C3%A4tel%C3%B6",
+  );
+});

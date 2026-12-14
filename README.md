@@ -36,7 +36,7 @@ PWA: no build step, no framework.
 
 ## Group ride
 
-Menu → **Group ride**: enter a group name and a nickname and press Join. Riders
+Menu → **Group ride**: enter a group name and a nickname (letters of any alphabet, such as ä, ö and å, work) and press Join. Riders
 who join the same group name see each other on the map as a light blue circle
 with the nickname at 10 o'clock, joined by a black line. The app sends its
 position (at most every 3 s) over a WebSocket to the Worker, where one Durable

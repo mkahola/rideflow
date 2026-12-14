@@ -982,3 +982,44 @@ test("intercom: a rider's other connection does not hear their own voice, and th
     t.done();
   }
 });
+
+test("worker: group names with ä/ö (percent-encoded UTF-8) reach the same room, whatever the case or form", async () => {
+  const names = [];
+  const GROUPS = {
+    idFromName: (n) => (names.push(n), `id:${n}`),
+    get: () => ({ fetch: async () => new Response("ok") }),
+  };
+  const ws = (path) =>
+    worker.fetch(
+      new Request(`https://proxy.example.workers.dev${path}`, {
+        headers: { Origin: ORIGIN, Upgrade: "websocket" },
+      }),
+      env({ GROUPS }),
+    );
+  assert.equal(
+    (await ws("/group/k%C3%A4ytt%C3%B6/ws?rider=r&nick=n")).status,
+    200,
+  );
+  assert.equal(
+    (await ws("/group/K%C3%84YTT%C3%96/ws?rider=r&nick=n")).status,
+    200,
+  );
+  assert.equal(
+    (await ws("/group/ka%CC%88ytto%CC%88/ws?rider=r&nick=n")).status,
+    200,
+  );
+  assert.deepEqual(names, ["käyttö", "käyttö", "käyttö"]);
+  assert.equal((await ws("/group/%C3%28bad/ws")).status, 400, "invalid UTF-8");
+  assert.equal((await ws("/group/%C3%A4/ws")).status, 400, "too short");
+  assert.equal((await ws("/group/a%2Fb%2Fc/ws")).status, 400, "no slashes");
+});
+
+test("worker: GroupRoom accepts a percent-encoded UTF-8 group and nickname", async () => {
+  const { groupFromSegment, cleanNick } =
+    await import("../worker/ors-proxy.js");
+  assert.equal(groupFromSegment("%C3%96ljy-%C3%85land"), "öljy-åland");
+  assert.equal(groupFromSegment("ride-1"), "ride-1");
+  assert.equal(groupFromSegment("%E0%A4%A"), "");
+  assert.equal(cleanNick("Päivi Öhman"), "Päivi Öhman");
+  assert.equal(Array.from(cleanNick("ä".repeat(30))).length, 20);
+});

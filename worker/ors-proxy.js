@@ -343,7 +343,21 @@ async function speedCameras(request, origin) {
 // WebSocket to /group/<id>/ws?rider=<uuid>&nick=<name>. On connecting a rider
 // is pushed every other rider of the group, after that every position update.
 // Needs the Durable Object binding GROUPS (see wrangler.jsonc).
-export const GROUP_ID_RE = /^[a-z0-9][a-z0-9-]{2,31}$/;
+// Letters and digits of any alphabet (ä, ö, å, ...) and hyphens, 3-32
+// characters. The group name travels percent-encoded (UTF-8) in the URL path.
+export const GROUP_ID_RE = /^[\p{L}\p{N}][\p{L}\p{N}\p{M}-]{2,31}$/u;
+// "s%C3%A4%C3%A4" -> "sää" in canonical form (NFC, lower case); "" if the
+// segment is not valid UTF-8 or not a valid group name.
+export function groupFromSegment(segment) {
+  let id;
+  try {
+    id = decodeURIComponent(String(segment ?? "")).normalize("NFC");
+  } catch {
+    return "";
+  }
+  id = id.toLowerCase();
+  return GROUP_ID_RE.test(id) ? id : "";
+}
 const RIDER_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 export const GROUP_MAX_RIDERS = 30;
 export const GROUP_STALE_MS = 30 * 60 * 1000; // dropped after 30 min of silence
@@ -355,10 +369,10 @@ const open = (ws) => ws.readyState !== 2 && ws.readyState !== 3;
 
 export function cleanNick(s) {
   const nick = String(s ?? "")
+    .normalize("NFC")
     .replace(/[\u0000-\u001f<>&"']/g, "")
-    .trim()
-    .slice(0, 20);
-  return nick;
+    .trim();
+  return Array.from(nick).slice(0, 20).join("");
 }
 
 // The riders of one group, in memory.
@@ -505,10 +519,10 @@ export class GroupRoom {
     if (request.headers.get("Upgrade") !== "websocket")
       return new Response("Expected a WebSocket", { status: 426 });
     const url = new URL(request.url);
-    const group = url.pathname.split("/")[2] || "";
+    const group = groupFromSegment(url.pathname.split("/")[2]);
     const rider = url.searchParams.get("rider") || "";
     const nick = cleanNick(url.searchParams.get("nick"));
-    if (!GROUP_ID_RE.test(group) || !RIDER_ID_RE.test(rider) || !nick)
+    if (!group || !RIDER_ID_RE.test(rider) || !nick)
       return new Response("Bad request", { status: 400 });
     const [client, server] = Object.values(new WebSocketPair());
     this.state.acceptWebSocket(server);
@@ -646,8 +660,8 @@ export class GroupRoom {
 const GROUP_PATH = /^\/group\/([^/]+)\/ws$/;
 function groupRide(request, env, url, origin) {
   const m = GROUP_PATH.exec(url.pathname);
-  if (!m || !GROUP_ID_RE.test(m[1]))
-    return json(400, { error: { message: "Bad group." } }, origin);
+  const group = m ? groupFromSegment(m[1]) : "";
+  if (!group) return json(400, { error: { message: "Bad group." } }, origin);
   if (!env.GROUPS)
     return json(
       503,
@@ -656,7 +670,7 @@ function groupRide(request, env, url, origin) {
     );
   if (request.headers.get("Upgrade") !== "websocket")
     return json(426, { error: { message: "Expected a WebSocket." } }, origin);
-  return env.GROUPS.get(env.GROUPS.idFromName(m[1])).fetch(request);
+  return env.GROUPS.get(env.GROUPS.idFromName(group)).fetch(request);
 }
 
 export default {

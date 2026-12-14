@@ -11,31 +11,35 @@ import {
 } from "./config.js";
 import { esc } from "./dom.js";
 
-export const GROUP_ID_RE = /^[a-z0-9][a-z0-9-]{2,31}$/;
+// Letters and digits of any alphabet (ä, ö, å, é, ...) and hyphens, 3-32
+// characters, in canonical form (NFC, lower case).
+export const GROUP_ID_RE = /^[\p{L}\p{N}][\p{L}\p{N}\p{M}-]{2,31}$/u;
 
 // "Sunday Ride" -> "sunday-ride"; "" when it cannot be a valid group name.
 export function cleanGroupId(s) {
   const id = String(s ?? "")
+    .normalize("NFC")
     .trim()
     .toLowerCase()
     .replace(/\s+/g, "-")
-    .replace(/[^a-z0-9-]/g, "")
-    .replace(/^-+/, "")
-    .slice(0, 32);
-  return GROUP_ID_RE.test(id) ? id : "";
+    .replace(/[^\p{L}\p{N}\p{M}-]/gu, "")
+    .replace(/^[-\p{M}]+/u, "");
+  const cut = Array.from(id).slice(0, 32).join("");
+  return GROUP_ID_RE.test(cut) ? cut : "";
 }
 export function cleanNickname(s) {
-  return String(s ?? "")
+  const nick = String(s ?? "")
+    .normalize("NFC")
     .replace(/[\u0000-\u001f<>&"']/g, "")
-    .trim()
-    .slice(0, 20);
+    .trim();
+  return Array.from(nick).slice(0, 20).join("");
 }
 // Circle at the anchor, black line to 10 o'clock, nickname at its end.
 export function riderPinHtml(nick) {
   return `<span class="gr-line"></span><span class="gr-dot"></span><span class="gr-name">${esc(nick)}</span>`;
 }
 export function groupSocketUrl(base, group, rider, nick) {
-  return `${String(base).replace(/^http/, "ws")}/group/${group}/ws?rider=${encodeURIComponent(rider)}&nick=${encodeURIComponent(nick)}`;
+  return `${String(base).replace(/^http/, "ws")}/group/${encodeURIComponent(group)}/ws?rider=${encodeURIComponent(rider)}&nick=${encodeURIComponent(nick)}`;
 }
 
 function riderId() {
