@@ -606,9 +606,9 @@ body {
 }
 .compassbtn {
   flex: none;
-  width: 64px;
-  height: 64px;
-  padding: 4px;
+  width: var(--zoom-btn);
+  height: var(--zoom-btn);
+  padding: 3px;
   border: 1px solid #d5d9d4;
   border-radius: 50%;
   background: var(--green); /*#fff;*/
@@ -1513,15 +1513,16 @@ body.navigation-active .mutebtn {
 }
 /* Voice mute: bottom right, just left of the zoom buttons */
 .mutebtn {
-  right: 54px;
-  bottom: 21px; /* level with the lower zoom button */
-  width: 34px;
-  height: 34px;
+  right: 72px; /* zoom buttons are 52px wide with a 10px margin */
+  bottom: 12px; /* level with the lower zoom button */
+  width: var(--zoom-btn);
+  height: var(--zoom-btn);
+  font-size: 28px;
 }
 @media (orientation: landscape) {
   .navbanner {
     left: 192px; /* clear of the speed and distance boxes */
-    right: 108px; /* clear of the mute and zoom buttons */
+    right: 132px; /* clear of the mute and zoom buttons */
   }
 }
 
