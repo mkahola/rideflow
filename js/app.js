@@ -468,13 +468,16 @@ function draw(fitMap = true) {
   const gpxCount = stops.filter((s) => s.gpx).length;
   $("#stopCount").textContent =
     `${stops.length - gpxCount + (gpxCount ? 1 : 0)} STOPS`;
+  // The real number of points of the imported track, not the few used as stops.
+  const gpxPoints =
+    gpxTrackPoints?.length || gpxCount + (stops[0]?.gpxStart ? 1 : 0);
   let gpxRow = false;
   $("#stoplist").innerHTML = stops
     .map((s, i) => {
       if (s.gpx) {
         if (gpxRow) return "";
         gpxRow = true;
-        return `<div class="stop end"><span class="pin"></span><div class="stopinfo"><div class="stopname">${esc(gpxLabel)}</div><div class="stopmeta">IMPORTED · ${gpxCount + (stops[0]?.gpxStart ? 1 : 0)} points · start and finish flags</div></div><button class="remove" title="Remove GPX track" data-remove-gpx="1">×</button></div>`;
+        return `<div class="stop end"><span class="pin"></span><div class="stopinfo"><div class="stopname">${esc(gpxLabel)}</div><div class="stopmeta">IMPORTED · ${gpxPoints} points</div></div><button class="remove" title="Remove GPX track" data-remove-gpx="1">×</button></div>`;
       }
       let position = s.pending
           ? i === 0 && startMode === "address"
