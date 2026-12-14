@@ -1514,7 +1514,9 @@ body.navigation-active .mutebtn {
 /* Voice mute: bottom right, just left of the zoom buttons */
 .mutebtn {
   right: 72px; /* zoom buttons are 52px wide with a 10px margin */
-  bottom: 12px; /* level with the lower zoom button */
+  /* level with the lower zoom button (10px margin + 2px border, above the
+     gesture bar like the zoom control) */
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   width: var(--zoom-btn);
   height: var(--zoom-btn);
   font-size: 28px;

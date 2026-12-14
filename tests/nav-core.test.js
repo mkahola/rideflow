@@ -1114,3 +1114,18 @@ test("rally notes: every kind of turn and roundabout maneuver is called", () => 
   assert.deepEqual(call(6), [], "straight on and arrival are not bends");
   assert.deepEqual(call(10), []);
 });
+
+test("formatKmLeft: full km from 10 km up, 100 m resolution below", async () => {
+  const { formatKmLeft } = await import("../js/nav-core.js");
+  assert.equal(formatKmLeft(0), "0.0");
+  assert.equal(formatKmLeft(-5), "0.0");
+  assert.equal(formatKmLeft(940), "0.9");
+  assert.equal(formatKmLeft(9940), "9.9");
+  assert.equal(formatKmLeft(9949), "9.9");
+  assert.equal(formatKmLeft(9950), "10", "rounds up to a whole 10, not 10.0");
+  assert.equal(formatKmLeft(10000), "10");
+  assert.equal(formatKmLeft(10400), "10");
+  assert.equal(formatKmLeft(10600), "11");
+  assert.equal(formatKmLeft(99500), "100");
+  assert.equal(formatKmLeft(234567), "235");
+});

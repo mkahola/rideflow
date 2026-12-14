@@ -39,6 +39,7 @@ import {
   speedQueryChunks,
   stepIcon,
   turnInstruction,
+  formatKmLeft,
 } from "./nav-core.js";
 import {
   OFFLINE_CACHE,
@@ -2270,8 +2271,7 @@ function showDistanceLeft(meters, totalMeters = 0) {
     if (eta) eta.textContent = "ETA —";
     return;
   }
-  const km = Math.max(0, meters) / 1000;
-  el.textContent = km >= 100 ? String(Math.round(km)) : km.toFixed(1);
+  el.textContent = formatKmLeft(meters);
   const at = etaDate(new Date(), meters, totalMeters, routeDurationSec);
   if (eta) eta.textContent = at ? `ETA ${formatClock(at)}` : "ETA —";
 }

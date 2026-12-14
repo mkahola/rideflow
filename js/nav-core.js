@@ -1338,3 +1338,11 @@ export function streetViewUrl(lat, lon) {
   const f = (v) => (+v).toFixed(6);
   return `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${f(lat)},${f(lon)}`;
 }
+
+// Remaining distance for the finish box: full kilometers from 10 km up,
+// 100 m resolution (one decimal) below that.
+export function formatKmLeft(meters) {
+  const km = Math.max(0, meters) / 1000;
+  const tenth = Math.round(km * 10) / 10;
+  return tenth >= 10 ? String(Math.round(km)) : tenth.toFixed(1);
+}
