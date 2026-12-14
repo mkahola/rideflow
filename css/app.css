@@ -651,7 +651,7 @@ body {
   position: absolute;
   z-index: 450;
   left: 18px;
-  bottom: 18px;
+  bottom: calc(18px + var(--ui-bottom));
   display: flex;
   align-items: flex-end; /* speed square and limit sign share the bottom edge */
   gap: 8px;
@@ -716,7 +716,7 @@ body {
   position: absolute;
   z-index: 450;
   left: 82px;
-  bottom: 20px;
+  bottom: calc(20px + var(--ui-bottom));
   pointer-events: none;
 }
 body.navigation-active .mapbottom {
@@ -742,7 +742,7 @@ body.navigation-active .mapbottom {
   position: absolute;
   z-index: 600;
   left: 50%;
-  bottom: 82px;
+  bottom: calc(82px + var(--ui-bottom));
   transform: translateX(-50%);
   background: #17201b;
   color: white;
@@ -1516,7 +1516,7 @@ body.navigation-active .mutebtn {
   right: 72px; /* zoom buttons are 52px wide with a 10px margin */
   /* level with the lower zoom button (10px margin + 2px border, above the
      gesture bar like the zoom control) */
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(12px + var(--ui-bottom));
   width: var(--zoom-btn);
   height: var(--zoom-btn);
   font-size: 28px;
@@ -1539,7 +1539,7 @@ body.navigation-active .mutebtn {
   z-index: 2000;
   left: 12px;
   right: 12px;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(12px + var(--ui-bottom));
   max-width: 460px;
   margin: 0 auto;
   display: flex;
@@ -1645,7 +1645,7 @@ body.navigation-active .mutebtn {
 /* Zoom buttons and map credits always sit inside the visible screen, clear of
    the phone's gesture bar. */
 .leaflet-bottom {
-  bottom: env(safe-area-inset-bottom, 0px);
+  bottom: var(--ui-bottom);
 }
 .leaflet-right {
   right: env(safe-area-inset-right, 0px);
@@ -1671,6 +1671,18 @@ body.navigation-active .mutebtn {
   inset: 0;
   height: auto;
   min-height: 0;
+}
+
+/* Space kept free at the bottom edge. On Android the fullscreen/installed app
+   can extend under the system gesture bar without reporting a safe-area
+   inset, which hides the map credits and the bottom buttons. */
+:root {
+  --ui-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (display-mode: fullscreen), (display-mode: standalone) {
+  :root {
+    --ui-bottom: max(env(safe-area-inset-bottom, 0px), 24px);
+  }
 }
 
 /* Group ride: light blue circle, black line to 10 o'clock, nickname */
