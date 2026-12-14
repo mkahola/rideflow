@@ -37,6 +37,7 @@ import {
   etaDate,
   formatClock,
   speedQueryChunks,
+  routeFromGpxTrack,
   stepIcon,
   turnInstruction,
   formatKmLeft,
@@ -101,6 +102,7 @@ let stops = [
   routeCoreLayer = null,
   markers = [],
   routeData = null,
+  gpxTrackPoints = null,
   manualTheme = false,
   navWatchId = null,
   navActive = false,
@@ -563,6 +565,7 @@ function removeStop(i) {
 window.removeStop = removeStop;
 function removeGpxTrack() {
   if (editingLocked()) return notify("End navigation to edit stops.");
+  gpxTrackPoints = null;
   stops = stops.filter((s) => !s.gpx);
   if (stops[0]?.gpxStart) {
     // Back to starting from the live location.
@@ -1171,6 +1174,8 @@ addressInput.addEventListener("blur", () =>
 );
 $("#addAddress").onclick = addAddress;
 let gpxLabel = "GPX track";
+const hasImportedGpxTrack = () =>
+  Boolean(gpxTrackPoints?.length >= 2 && stops.some((s) => s.gpx));
 function parseGPX(txt, fileName = "") {
   if (editingLocked())
     throw Error("End navigation before importing a GPX file.");
@@ -1210,6 +1215,7 @@ function parseGPX(txt, fileName = "") {
     fileName.replace(/\.gpx$/i, "") ||
     "GPX track";
   gpxLabel = title;
+  gpxTrackPoints = pts;
   const sampled = sampleGpxPoints(pts);
   // The route starts where the track starts, so it can be calculated (and
   // shown with distance, time and directions) without waiting for GPS.
@@ -1374,7 +1380,11 @@ function applyRoute(data, { fit = true } = {}) {
   routeDurationSec = time;
   $("#distance").textContent =
     dist >= 100 ? `${Math.round(dist)} km` : `${dist.toFixed(1)} km`;
-  $("#duration").textContent = formatTime(time);
+  $("#duration").textContent =
+    `${hasImportedGpxTrack() ? "~" : ""}${formatTime(time)}`;
+  $("#duration").title = hasImportedGpxTrack()
+    ? "Estimated at 25 km/h from the GPX track distance"
+    : "Estimated route time";
   const allSteps = (prop.segments || []).flatMap((x) => x.steps || []),
     steps = stops.some((s) => s.gpx) ? tidyGpxSteps(allSteps) : allSteps;
   $("#turns").textContent = steps.length;
@@ -1396,7 +1406,7 @@ async function buildRoute({
   serial = ++routeBuildSerial,
 } = {}) {
   clearRoute(startNavigation);
-  if (stops.length < 2) {
+  if (stops.length < 2 && !hasImportedGpxTrack()) {
     $("#navigateBtn").disabled = false;
     if (startNavigation) {
       navStarting = false;
@@ -1420,7 +1430,11 @@ async function buildRoute({
   try {
     let p = null;
     // With the live location running the start is already up to date.
-    if (startMode === "current" && !startLocationLocked)
+    if (
+      startMode === "current" &&
+      !startLocationLocked &&
+      !hasImportedGpxTrack()
+    )
       p = await getCurrentPosition();
     if (serial !== routeBuildSerial) return;
     if (p) {
@@ -1437,15 +1451,22 @@ async function buildRoute({
       map.setView([stops[0].lat, stops[0].lon], 15, { animate: false });
     if (startNavigation) {
       $("#navInstruction").textContent = "Finding your route…";
-      $("#navDistance").textContent = "Connecting to route service";
+      $("#navDistance").textContent = hasImportedGpxTrack()
+        ? "Preparing track guidance"
+        : "Connecting to route service";
     }
     let data;
-    try {
-      data = await requestRoute(stops);
-    } catch (err) {
-      data = startNavigation ? savedRouteFor(stops, err) : null;
-      if (!data) throw err;
-      notify("Offline · using your saved route");
+    if (hasImportedGpxTrack()) {
+      // Imported gravel tracks are navigated as recorded, without road snapping.
+      data = routeFromGpxTrack(gpxTrackPoints, speech.lang);
+    } else {
+      try {
+        data = await requestRoute(stops);
+      } catch (err) {
+        data = startNavigation ? savedRouteFor(stops, err) : null;
+        if (!data) throw err;
+        notify("Offline · using your saved route");
+      }
     }
     if (serial !== routeBuildSerial) return;
     applyRoute(data, { fit: !startNavigation && fit });
@@ -1453,7 +1474,12 @@ async function buildRoute({
       speedLimits = savedRoute.speedLimits ?? null;
       setCameras(savedRoute.cameras ?? null);
     } else loadCameras();
-    if (data !== savedRoute?.routeData) notify("Route ready · ride safe");
+    if (data !== savedRoute?.routeData)
+      notify(
+        hasImportedGpxTrack()
+          ? `${gpxLabel} · track guidance ready`
+          : "Route ready · ride safe",
+      );
     if (startNavigation) startNavigationMode();
   } catch (e) {
     if (serial === routeBuildSerial) {
@@ -1559,8 +1585,17 @@ async function saveOfflineMap() {
   const meta = {
     speedLimits: limits,
     cameras: cams,
+    gpxLabel: hasImportedGpxTrack() ? gpxLabel : null,
+    gpxTrackPoints: hasImportedGpxTrack() ? gpxTrackPoints : null,
     name: `${stops[0].name} → ${stops.at(-1).name}`,
-    stops: stops.map(({ name, lat, lon, type }) => ({ name, lat, lon, type })),
+    stops: stops.map(({ name, lat, lon, type, gpx, gpxStart }) => ({
+      name,
+      lat,
+      lon,
+      type,
+      gpx,
+      gpxStart,
+    })),
     routeData,
     promptLang: speech.lang,
   };
@@ -1596,6 +1631,8 @@ async function loadSavedRoute() {
   stopNavigation(false);
   clearRoute();
   stops = savedRoute.stops.map((s) => ({ ...s, pending: false }));
+  gpxTrackPoints = savedRoute.gpxTrackPoints ?? null;
+  gpxLabel = savedRoute.gpxLabel || "GPX track";
   startLocationLocked = false;
   startMode = "current";
   $("#startMode").value = "current";
@@ -2744,6 +2781,7 @@ function onNavPosition(pos) {
   if (
     offRouteActive &&
     !rerouting &&
+    !hasImportedGpxTrack() &&
     offRouteFixes >= REROUTE_AFTER_FIXES &&
     Date.now() - lastRerouteAt > REROUTE_COOLDOWN_MS
   )

@@ -392,6 +392,156 @@ export function sampleGpxPoints(points, max = 48) {
   return [...keep].sort((x, y) => x - y).map((i) => points[i]);
 }
 
+// Keep imported GPX geometry as the route and derive turn cues from its shape.
+// Smoothed headings accumulate until a bend is detected and the course
+// straightens, so dense track points do not create duplicate prompts.
+export function routeFromGpxTrack(points, lang = "en", averageKmh = 25) {
+  const coords = points.map((p) => [p.lon, p.lat]);
+  if (coords.length < 2) throw Error("GPX needs at least two track points.");
+  const cumulative = buildCumulative(coords),
+    total = cumulative.at(-1) || 0,
+    pointNear = (meters) => {
+      let lo = 0,
+        hi = cumulative.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cumulative[mid] < meters) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    },
+    courseAt = (along) =>
+      bearingDegrees(
+        coords[pointNear(Math.max(0, along - 20))],
+        coords[pointNear(Math.min(total, along + 20))],
+      ),
+    angleDelta = (a, b) => ((a - b + 540) % 360) - 180,
+    turns = [];
+  let anchorHeading = courseAt(20),
+    previousHeading = anchorHeading,
+    activeTurn = null,
+    headingHistory = [];
+  const finishTurn = () => {
+    if (activeTurn) turns.push(activeTurn);
+    activeTurn = null;
+  };
+  for (let along = 30; along < total - 20; along += 10) {
+    const heading = courseAt(along),
+      relative = angleDelta(heading, anchorHeading);
+    headingHistory.push(heading);
+    if (headingHistory.length > 8) headingHistory.shift();
+    const straightened =
+      headingHistory.length >= 8 &&
+      Math.abs(angleDelta(heading, headingHistory[headingHistory.length - 8])) <
+        3;
+    if (!activeTurn && Math.abs(relative) >= 32) {
+      const eventAlong = Math.max(0, along - 25);
+      activeTurn = {
+        index: pointNear(eventAlong),
+        along: eventAlong,
+        change: Math.abs(relative),
+        signed: relative,
+      };
+    } else if (activeTurn) {
+      if (
+        Math.sign(relative) === Math.sign(activeTurn.signed) &&
+        Math.abs(relative) > activeTurn.change
+      ) {
+        activeTurn.change = Math.abs(relative);
+        activeTurn.signed = relative;
+      }
+      const reversed =
+        relative * activeTurn.signed < 0 && Math.abs(relative) >= 16;
+      // Compare an 80 m window so GPS jitter does not keep a bend open.
+      if (reversed || straightened) {
+        finishTurn();
+        anchorHeading = previousHeading;
+      }
+    }
+    previousHeading = heading;
+  }
+  finishTurn();
+  const fi = lang === "fi",
+    events = turns.map((turn) => {
+      const amount = turn.change,
+        right = turn.signed > 0,
+        type =
+          amount >= 120
+            ? right
+              ? 3
+              : 2
+            : amount >= 65
+              ? right
+                ? 1
+                : 0
+              : right
+                ? 5
+                : 4,
+        direction = right ? (fi ? "oikea" : "right") : fi ? "vasen" : "left",
+        instruction = fi
+          ? amount >= 120
+            ? `Jyrkkä ${direction} mutka`
+            : amount >= 65
+              ? `${direction[0].toUpperCase()}${direction.slice(1)} mutka`
+              : `Loiva ${direction} mutka`
+          : amount >= 120
+            ? `Sharp ${direction} bend`
+            : amount >= 65
+              ? `${direction[0].toUpperCase()}${direction.slice(1)} bend`
+              : `Slight ${direction} bend`;
+      return { index: turn.index, type, instruction };
+    }),
+    eventIndexes = [0, ...events.map((event) => event.index), coords.length - 1],
+    steps = [
+      {
+        type: 11,
+        instruction: fi ? "Aloita reittiä pitkin" : "Start along the track",
+        distance: events.length ? cumulative[events[0].index] / 1000 : 0,
+        way_points: [0, events.length ? events[0].index : 0],
+      },
+    ];
+  events.forEach((event, i) => {
+    const startIndex = event.index,
+      endIndex = eventIndexes[i + 2],
+      startMeters = cumulative[startIndex],
+      endMeters = cumulative[endIndex];
+    steps.push({
+      type: event.type,
+      instruction: event.instruction,
+      distance: Math.max(0, endMeters - startMeters) / 1000,
+      way_points: [startIndex, endIndex],
+    });
+  });
+  if (!events.length) {
+    steps.push({
+      type: 6,
+      instruction: fi ? "Jatka reittiä pitkin" : "Continue along the track",
+      distance: total / 1000,
+      way_points: [0, coords.length - 1],
+    });
+  }
+  steps.push({
+    type: 10,
+    instruction: fi ? "Saavu määränpäähän" : "Arrive at destination",
+    distance: 0,
+    way_points: [coords.length - 1, coords.length - 1],
+  });
+  const duration = averageKmh > 0 ? total / (averageKmh / 3.6) : 0;
+  return {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: {
+          summary: { distance: total / 1000, duration },
+          segments: [{ distance: total, duration, steps }],
+        },
+        geometry: { type: "LineString", coordinates: coords },
+      },
+    ],
+  };
+}
+
 // A route through many GPX points is one ORS leg per point, so every point
 // would read "Arrive at your destination" and "Head north on ...". Keep only
 // the first departure and the final arrival; the distance of a dropped
