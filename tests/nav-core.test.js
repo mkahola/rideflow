@@ -1161,3 +1161,136 @@ test("Finnish ORS text: 'Suntaa' typo and unfilled {way_name} never reach the ri
     "Suuntaa länteen",
   );
 });
+
+// ---- Imported GPX track guidance ---------------------------------------------
+import { readFileSync } from "node:fs";
+import {
+  routeFromGpxTrack,
+  mergeGpxTurns,
+  annotateStepEnds as annotateSteps,
+  buildCumulative as cumulativeOf,
+} from "../js/nav-core.js";
+
+const trackSteps = (pts, lang = "en") => {
+  const route = routeFromGpxTrack(pts, lang);
+  const f = route.features[0];
+  const steps = f.properties.segments[0].steps;
+  annotateSteps(steps, cumulativeOf(f.geometry.coordinates));
+  return { route, f, steps };
+};
+// Track points `gap` metres apart (about), heading east, then `turns` of
+// [degrees, legs] where every leg is `gap` metres long.
+const synthTrack = (legs, gap = 40) => {
+  const pts = [{ lat: 62, lon: 25 }];
+  let heading = 90;
+  const kLat = 111320,
+    kLon = 111320 * Math.cos((62 * Math.PI) / 180);
+  for (const [turn, n] of legs) {
+    heading += turn;
+    for (let i = 0; i < n; i++) {
+      const p = pts.at(-1);
+      pts.push({
+        lat: p.lat + (gap * Math.cos((heading * Math.PI) / 180)) / kLat,
+        lon: p.lon + (gap * Math.sin((heading * Math.PI) / 180)) / kLon,
+      });
+    }
+  }
+  return pts;
+};
+const bends = (steps) => steps.filter((s) => s.type < 6);
+
+test("GPX track guidance: the recorded track is the route, one step per bend", () => {
+  const pts = synthTrack([
+    [0, 40],
+    [90, 40], // a right-angle bend
+    [0, 40],
+    [-90, 40], // and back
+    [0, 40],
+  ]);
+  const { f, steps } = trackSteps(pts);
+  assert.equal(f.geometry.coordinates.length, pts.length, "all points kept");
+  assert.equal(steps[0].type, 11);
+  assert.equal(steps.at(-1).type, 10);
+  const b = bends(steps);
+  assert.equal(b.length, 2, "two bends");
+  assert.deepEqual(
+    b.map((s) => s.type),
+    [1, 0],
+    "right then left",
+  );
+  const km = steps.reduce((a, s) => a + s.distance, 0);
+  assert.ok(Math.abs(km - f.properties.summary.distance) < 1e-6);
+});
+
+test("GPX track guidance: a straight track and a lazy curve give no bend prompts", () => {
+  assert.equal(bends(trackSteps(synthTrack([[0, 100]])).steps).length, 0);
+  // 3 degrees per 40 m point: a long gentle curve is not a bend
+  const curve = synthTrack(Array.from({ length: 60 }, () => [3, 1]));
+  assert.equal(bends(trackSteps(curve).steps).length, 0);
+});
+
+test("GPX track guidance: kinks of one bend are merged, nothing starts at the same spot", () => {
+  const sparse = synthTrack(
+    [
+      [0, 10],
+      [35, 1], // one 90 degree bend made of three kinks
+      [30, 1],
+      [30, 1],
+      [0, 10],
+    ],
+    150,
+  );
+  const { steps } = trackSteps(sparse);
+  assert.equal(bends(steps).length, 1, "one prompt");
+  assert.equal(bends(steps)[0].type, 1);
+  // a chicane (left then right) cancels out
+  const chicane = synthTrack(
+    [
+      [0, 10],
+      [-50, 1],
+      [50, 1],
+      [0, 10],
+    ],
+    150,
+  );
+  assert.equal(bends(trackSteps(chicane).steps).length, 0);
+  // merging works on turns directly
+  const merged = mergeGpxTurns([
+    { index: 5, along: 500, signed: 30, change: 30 },
+    { index: 6, along: 560, signed: 30, change: 30 },
+    { index: 6, along: 560, signed: 5, change: 5 },
+    { index: 40, along: 4000, signed: -70, change: 70 },
+  ]);
+  assert.deepEqual(
+    merged.map((t) => [t.index, Math.round(t.signed)]),
+    [
+      [5, 65],
+      [40, -70],
+    ],
+  );
+});
+
+test("GPX track guidance: a real gravel track gets bend prompts at sane spacing", () => {
+  const coords = JSON.parse(
+    readFileSync(new URL("./fixtures/tet-start.json", import.meta.url), "utf8"),
+  );
+  const pts = coords.map(([lon, lat]) => ({ lon, lat }));
+  const { f, steps } = trackSteps(pts, "fi");
+  const km = f.properties.summary.distance;
+  const starts = steps.map((s) => s._startMeters);
+  for (let i = 1; i < starts.length; i++)
+    assert.ok(starts[i] >= starts[i - 1], "steps in track order");
+  const between = steps
+    .slice(1, -1)
+    .map((s, i) => s._startMeters - steps[i]._startMeters);
+  assert.ok(
+    Math.min(...between.slice(1)) >= 10,
+    "no two prompts at the same spot",
+  );
+  assert.ok(
+    bends(steps).length / km < 1.5,
+    `${bends(steps).length} bends in ${km.toFixed(0)} km is too many`,
+  );
+  assert.equal(steps[0].instruction, "Aloita reittiä pitkin");
+  assert.ok(steps.every((s) => !/[{}]/.test(s.instruction)));
+});

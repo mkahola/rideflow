@@ -2386,7 +2386,9 @@ async function fetchCameras(points, radius = 40) {
   throw Error("Speed cameras unavailable");
 }
 async function loadCameras() {
-  if (!routeData) return null;
+  // A 2000 km gravel track would need hundreds of Overpass requests, and the
+  // cameras are on public roads: none are looked up for imported tracks.
+  if (!routeData || hasImportedGpxTrack()) return null;
   const serial = ++cameraLoad,
     coords = routeData.features[0].geometry.coordinates,
     cumulative = buildCumulative(coords),
@@ -2466,7 +2468,7 @@ async function fetchSpeedWays(points) {
 }
 let speedLimitNote = "Speed limit unknown"; // shown as the sign's tooltip
 async function loadSpeedLimits() {
-  if (!routeData) return null;
+  if (!routeData || hasImportedGpxTrack()) return null; // see loadCameras
   const serial = ++speedLimitLoad,
     coords = routeData.features[0].geometry.coordinates,
     cumulative = buildCumulative(coords),

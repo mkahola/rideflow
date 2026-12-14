@@ -392,77 +392,85 @@ export function sampleGpxPoints(points, max = 48) {
   return [...keep].sort((x, y) => x - y).map((i) => points[i]);
 }
 
+// Bends closer together than GPX_TURN_MERGE_M belong to one bend (a track with
+// widely spaced points turns "a curve" into several kinks): they are merged into
+// one turn by the net change of course. A bend whose net change stays below
+// GPX_TURN_MIN_DEG (a chicane, GPS wobble) is dropped. Result: one prompt per
+// bend, never two at the same spot.
+export const GPX_TURN_MERGE_M = 150;
+export const GPX_TURN_MIN_DEG = 40;
+export const GPX_TURN_MAX_SPAN_M = 300; // a winding road is not one bend
+export function mergeGpxTurns(turns) {
+  const out = [];
+  let group = [];
+  const flush = () => {
+    if (!group.length) return;
+    const net = group.reduce((sum, t) => sum + t.signed, 0);
+    if (Math.abs(net) >= GPX_TURN_MIN_DEG)
+      out.push({
+        index: group[0].index,
+        along: group[0].along,
+        signed: net,
+        change: Math.abs(net),
+      });
+    group = [];
+  };
+  for (const t of turns) {
+    // Bends on the same track point are one bend (two steps cannot start there).
+    if (
+      group.length &&
+      t.index !== group.at(-1).index &&
+      (t.along - group.at(-1).along > GPX_TURN_MERGE_M ||
+        t.along - group[0].along > GPX_TURN_MAX_SPAN_M)
+    )
+      flush();
+    group.push(t);
+  }
+  flush();
+  return out;
+}
+
 // Keep imported GPX geometry as the route and derive turn cues from its shape.
 // Smoothed headings accumulate until a bend is detected and the course
 // straightens, so dense track points do not create duplicate prompts.
+// Turning angle (signed, degrees, + = right) at every kept vertex of the track.
+// Vertices closer than 25 m to the last kept one are skipped, which smooths GPS
+// jitter on dense tracks; sparse tracks keep every point.
+export function gpxTurnCandidates(coords, cumulative, minGapM = 25) {
+  const kept = [0];
+  for (let i = 1; i < coords.length - 1; i++)
+    if (cumulative[i] - cumulative[kept.at(-1)] >= minGapM) kept.push(i);
+  kept.push(coords.length - 1);
+  const out = [];
+  for (let k = 1; k < kept.length - 1; k++) {
+    const a = kept[k - 1],
+      v = kept[k],
+      b = kept[k + 1],
+      delta =
+        ((bearingDegrees(coords[v], coords[b]) -
+          bearingDegrees(coords[a], coords[v]) +
+          540) %
+          360) -
+        180;
+    if (Math.abs(delta) >= 3)
+      out.push({
+        index: v,
+        along: cumulative[v],
+        signed: delta,
+        change: Math.abs(delta),
+      });
+  }
+  return out;
+}
+
 export function routeFromGpxTrack(points, lang = "en", averageKmh = 25) {
   const coords = points.map((p) => [p.lon, p.lat]);
   if (coords.length < 2) throw Error("GPX needs at least two track points.");
   const cumulative = buildCumulative(coords),
     total = cumulative.at(-1) || 0,
-    pointNear = (meters) => {
-      let lo = 0,
-        hi = cumulative.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (cumulative[mid] < meters) lo = mid + 1;
-        else hi = mid;
-      }
-      return lo;
-    },
-    courseAt = (along) =>
-      bearingDegrees(
-        coords[pointNear(Math.max(0, along - 20))],
-        coords[pointNear(Math.min(total, along + 20))],
-      ),
-    angleDelta = (a, b) => ((a - b + 540) % 360) - 180,
-    turns = [];
-  let anchorHeading = courseAt(20),
-    previousHeading = anchorHeading,
-    activeTurn = null,
-    headingHistory = [];
-  const finishTurn = () => {
-    if (activeTurn) turns.push(activeTurn);
-    activeTurn = null;
-  };
-  for (let along = 30; along < total - 20; along += 10) {
-    const heading = courseAt(along),
-      relative = angleDelta(heading, anchorHeading);
-    headingHistory.push(heading);
-    if (headingHistory.length > 8) headingHistory.shift();
-    const straightened =
-      headingHistory.length >= 8 &&
-      Math.abs(angleDelta(heading, headingHistory[headingHistory.length - 8])) <
-        3;
-    if (!activeTurn && Math.abs(relative) >= 32) {
-      const eventAlong = Math.max(0, along - 25);
-      activeTurn = {
-        index: pointNear(eventAlong),
-        along: eventAlong,
-        change: Math.abs(relative),
-        signed: relative,
-      };
-    } else if (activeTurn) {
-      if (
-        Math.sign(relative) === Math.sign(activeTurn.signed) &&
-        Math.abs(relative) > activeTurn.change
-      ) {
-        activeTurn.change = Math.abs(relative);
-        activeTurn.signed = relative;
-      }
-      const reversed =
-        relative * activeTurn.signed < 0 && Math.abs(relative) >= 16;
-      // Compare an 80 m window so GPS jitter does not keep a bend open.
-      if (reversed || straightened) {
-        finishTurn();
-        anchorHeading = previousHeading;
-      }
-    }
-    previousHeading = heading;
-  }
-  finishTurn();
+    turns = gpxTurnCandidates(coords, cumulative);
   const fi = lang === "fi",
-    events = turns.map((turn) => {
+    events = mergeGpxTurns(turns).map((turn) => {
       const amount = turn.change,
         right = turn.signed > 0,
         type =
@@ -491,7 +499,11 @@ export function routeFromGpxTrack(points, lang = "en", averageKmh = 25) {
               : `Slight ${direction} bend`;
       return { index: turn.index, type, instruction };
     }),
-    eventIndexes = [0, ...events.map((event) => event.index), coords.length - 1],
+    eventIndexes = [
+      0,
+      ...events.map((event) => event.index),
+      coords.length - 1,
+    ],
     steps = [
       {
         type: 11,
