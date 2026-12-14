@@ -40,6 +40,7 @@ import {
   stepIcon,
   turnInstruction,
   formatKmLeft,
+  cleanInstruction,
 } from "./nav-core.js";
 import {
   OFFLINE_CACHE,
@@ -1382,7 +1383,7 @@ function applyRoute(data, { fit = true } = {}) {
   $("#steps").innerHTML = steps
     .map(
       (s, i) =>
-        `<div class="step" id="routeStep${i}"><span class="stepicon">${stepIcon(s.type)}</span><span class="steptext">${esc(s.instruction)}</span><span class="steptime">${s.distance >= 1 ? `${s.distance.toFixed(1)} km` : `${Math.round(s.distance * 1000)} m`}</span></div>`,
+        `<div class="step" id="routeStep${i}"><span class="stepicon">${stepIcon(s.type)}</span><span class="steptext">${esc(cleanInstruction(s, speech.lang))}</span><span class="steptime">${s.distance >= 1 ? `${s.distance.toFixed(1)} km` : `${Math.round(s.distance * 1000)} m`}</span></div>`,
     )
     .join("");
   $("#mapstatus").textContent =

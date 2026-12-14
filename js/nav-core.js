@@ -99,24 +99,36 @@ export function speechLocale(lang = "en") {
   return normalizePromptLang(lang) === "fi" ? "fi-FI" : "en-US";
 }
 
-export function turnInstruction(step, lang = "en") {
+// ORS Finnish text fixes: its "Suntaa" typo, a few case endings, and template
+// placeholders such as {way_name} that ORS leaves unfilled. Nothing is appended.
+export function cleanInstruction(step, lang = "en") {
   const fi = normalizePromptLang(lang) === "fi";
   const raw = (step.instruction || (fi ? "Jatka" : "Continue"))
     .trim()
     .replace(/[.!?]+$/, "");
   const road = (step.name || "").trim();
-  const instruction = fi
-    ? raw
-        .replace(/\bSuuntaa\b/g, "Suuntaa")
-        .replace(/\bsuuntaa\b/g, "suuntaa")
-        .replace(/\bvasemalle\b/g, "vasemmalle")
-        .replace(/\bluoteseen\b/g, "luoteeseen")
-        .replace(/\blounaseen\b/g, "lounaaseen")
-        .replace(/\{way_?name\}/gi, road && road !== "-" ? road : "")
-        .replace(/\s+/g, " ")
-        .replace(/\s+(tielle|kadulle)\s*$/i, "")
-        .trim()
-    : raw;
+  if (!fi)
+    return raw
+      .replace(/\s*\{[^{}]*\}/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  return raw
+    .replace(/\bSuntaa\b/g, "Suuntaa")
+    .replace(/\bsuntaa\b/g, "suuntaa")
+    .replace(/\bvasemalle\b/g, "vasemmalle")
+    .replace(/\bluoteseen\b/g, "luoteeseen")
+    .replace(/\blounaseen\b/g, "lounaaseen")
+    .replace(/\{way_?name\}/gi, road && road !== "-" ? road : "")
+    .replace(/\s*\{[^{}]*\}\.?/g, "") // any other unfilled placeholder
+    .replace(/\s+/g, " ")
+    .replace(/\s+(tielle|kadulle)\s*$/i, "")
+    .trim();
+}
+
+export function turnInstruction(step, lang = "en") {
+  const fi = normalizePromptLang(lang) === "fi";
+  const road = (step.name || "").trim();
+  const instruction = cleanInstruction(step, lang);
   if (
     !road ||
     road === "-" ||

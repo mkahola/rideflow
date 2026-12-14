@@ -267,7 +267,7 @@ test("Finnish localization: turnInstruction, bandPhrase, speechLocale, and promp
       },
       "fi",
     ),
-    "Aja liikenneympyrään ja poistu liittymästä 2",
+    "Aja liikenneympyrään ja poistu liittymästä 2 tielle Kauklahdenväylä",
   );
   assert.equal(turnInstruction({}, "fi"), "Jatka");
   assert.equal(
@@ -1128,4 +1128,36 @@ test("formatKmLeft: full km from 10 km up, 100 m resolution below", async () => 
   assert.equal(formatKmLeft(10600), "11");
   assert.equal(formatKmLeft(99500), "100");
   assert.equal(formatKmLeft(234567), "235");
+});
+
+test("Finnish ORS text: 'Suntaa' typo and unfilled {way_name} never reach the rider", async () => {
+  const { turnInstruction, cleanInstruction } =
+    await import("../js/nav-core.js");
+  const t = (instruction, name = "") =>
+    turnInstruction({ instruction, name }, "fi");
+  assert.equal(t("Suntaa pohjoiseen"), "Suuntaa pohjoiseen");
+  assert.equal(t("suntaa itään"), "suuntaa itään");
+  assert.equal(t("Suuntaa itään"), "Suuntaa itään");
+  assert.equal(
+    t("Käänny oikealle tielle {way_name}", "Turuntie"),
+    "Käänny oikealle tielle Turuntie",
+  );
+  assert.equal(t("Käänny oikealle tielle {way_name}"), "Käänny oikealle");
+  assert.equal(t("Käänny oikealle tielle {way_name}", "-"), "Käänny oikealle");
+  assert.equal(
+    t("Aja liikenneympyrään ja poistu liittymästä 2 tielle {way_name}"),
+    "Aja liikenneympyrään ja poistu liittymästä 2",
+  );
+  assert.equal(
+    t("Aja liikenneympyrään ja poistu {exit_number}. liittymästä"),
+    "Aja liikenneympyrään ja poistu liittymästä",
+  );
+  assert.doesNotMatch(
+    cleanInstruction({ instruction: "Turn onto {way_name}" }, "en"),
+    /[{}]/,
+  );
+  assert.equal(
+    cleanInstruction({ instruction: "Suntaa länteen" }, "fi"),
+    "Suuntaa länteen",
+  );
 });
