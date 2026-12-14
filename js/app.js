@@ -1256,7 +1256,12 @@ function parseGPX(txt, fileName = "") {
       " · route starts at the track start",
   );
 }
-$("#gpxBtn").onclick = () => $("#gpxFile").click();
+$("#gpxBtn").onclick = () => {
+  filePickerOpened();
+  $("#gpxFile").click();
+};
+// Cancelling the picker also returns to the app.
+$("#gpxFile").addEventListener("cancel", restoreFullscreenAfterPicker);
 // ---- GPX export ------------------------------------------------------------
 function updateExportBtn() {
   const btn = $("#gpxExportBtn");
@@ -1302,6 +1307,7 @@ $("#gpxForm").onsubmit = (e) => {
   notify(`Saved ${fileName}`);
 };
 $("#gpxFile").onchange = async (e) => {
+  restoreFullscreenAfterPicker();
   let f = e.target.files[0];
   if (!f) return;
   try {
@@ -2042,23 +2048,62 @@ const runsAsInstalledApp = () => {
 // in a browser tab Android is asked for it on the first tap (the browser needs
 // a tap) and again after any tap if it has been left. A ride ending does not
 // leave full screen.
-async function enterAndroidFullscreen() {
+// `force` also asks the installed app: the system file picker takes it out of
+// full screen (status bar comes back as a white banner) and it must be asked
+// again when the rider returns.
+async function enterAndroidFullscreen(force = false) {
   if (
     !/Android/i.test(navigator.userAgent) ||
     document.fullscreenElement ||
-    runsAsInstalledApp() ||
+    (runsAsInstalledApp() && !force) ||
     !document.documentElement.requestFullscreen
   )
-    return;
+    return false;
   try {
     await document.documentElement.requestFullscreen({ navigationUI: "hide" });
     androidFullscreenActive = true;
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
+}
+// Back from a file picker (GPX import): full screen again. The browser may
+// refuse until the next touch, so the first tap afterwards asks again.
+let fullscreenAfterPicker = false;
+function restoreFullscreenAfterPicker() {
+  if (!fullscreenAfterPicker) return;
+  const tries = [0, 250, 800, 1600];
+  tries.forEach((ms) =>
+    setTimeout(async () => {
+      if (!fullscreenAfterPicker) return;
+      if (document.fullscreenElement || (await enterAndroidFullscreen(true)))
+        fullscreenAfterPicker = false;
+      scheduleMapResize();
+    }, ms),
+  );
+}
+function filePickerOpened() {
+  fullscreenAfterPicker = true;
 }
 function exitAndroidFullscreen() {}
-document.addEventListener("pointerup", () => enterAndroidFullscreen(), {
+document.addEventListener(
+  "pointerup",
+  async () => {
+    if (await enterAndroidFullscreen(fullscreenAfterPicker))
+      fullscreenAfterPicker = false;
+  },
+  { passive: true },
+);
+window.addEventListener("focus", restoreFullscreenAfterPicker, {
   passive: true,
 });
+document.addEventListener(
+  "visibilitychange",
+  () => {
+    if (!document.hidden) restoreFullscreenAfterPicker();
+  },
+  { passive: true },
+);
 document.addEventListener("fullscreenchange", () => {
   if (!document.fullscreenElement) androidFullscreenActive = false;
   scheduleMapResize();
