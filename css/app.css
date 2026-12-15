@@ -696,8 +696,10 @@ body {
     sans-serif;
   letter-spacing: -0.5px;
 }
+/* Three digits (100, 120) still fill the sign: 24px bold fits the 50px inner circle */
 .limit-sign.long {
-  font-size: 16px;
+  font-size: 24px;
+  letter-spacing: -1px;
 }
 /* Finnish speed limit signs: traffic yellow, RAL 1023 */
 .limit-sign.fi {
