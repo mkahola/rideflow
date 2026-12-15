@@ -934,7 +934,7 @@ test("rally pace notes: corners, grades, chaining, calling", () => {
   assert.equal(paceNoteText(notes[0], 183), "200, right 2, into left hairpin");
   assert.equal(
     paceNoteText(notes[0], 80, "fi"),
-    "80, oikea 2, heti vasen takapiikki",
+    "80, oikea hidas, heti vasen serpo",
   );
   assert.equal(paceGrade(500), 6);
   // Straight road: nothing to call.
