@@ -101,38 +101,6 @@
             hidden
           ></div>
         </div>
-        <div class="startselector">
-          <label for="promptLang">Prompt language</label
-          ><select id="promptLang">
-            <option value="en">English</option>
-            <option value="fi">Suomi</option>
-            <option value="en-rally">English - rally</option>
-            <option value="fi-rally">Suomi - ralli</option>
-          </select>
-        </div>
-        <div class="groupbox">
-          <label for="groupId">Group ride</label>
-          <div class="grouprow">
-            <input
-              id="groupId"
-              placeholder="Group name"
-              maxlength="32"
-              autocomplete="off"
-              autocapitalize="none"
-              spellcheck="false"
-            /><input
-              id="groupNick"
-              placeholder="Nickname"
-              maxlength="20"
-              autocomplete="off"
-            /><button id="groupBtn" type="button">Join</button>
-          </div>
-          <label class="intercomopt" for="intercomOpt"
-            ><input type="checkbox" id="intercomOpt" /> Intercom (voice chat in
-            the group)</label
-          >
-          <div class="groupstatus" id="groupStatus" role="status"></div>
-        </div>
         <div class="addrow">
           <label class="inputwrap"
             ><svg
@@ -165,6 +133,38 @@
             role="listbox"
             hidden
           ></div>
+        </div>
+        <div class="startselector">
+          <label for="promptLang">Prompt language</label
+          ><select id="promptLang">
+            <option value="en">English</option>
+            <option value="fi">Suomi</option>
+            <option value="en-rally">English - rally</option>
+            <option value="fi-rally">Suomi - ralli</option>
+          </select>
+        </div>
+        <div class="groupbox">
+          <label for="groupId">Group ride</label>
+          <div class="grouprow">
+            <input
+              id="groupId"
+              placeholder="Group name"
+              maxlength="32"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+            /><input
+              id="groupNick"
+              placeholder="Nickname"
+              maxlength="20"
+              autocomplete="off"
+            /><button id="groupBtn" type="button">Join</button>
+          </div>
+          <label class="intercomopt" for="intercomOpt"
+            ><input type="checkbox" id="intercomOpt" /> Intercom (voice chat in
+            the group)</label
+          >
+          <div class="groupstatus" id="groupStatus" role="status"></div>
         </div>
         <fieldset class="routeopts">
           <legend class="eyebrow">ROUTE OPTIONS</legend>
