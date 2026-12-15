@@ -75,6 +75,32 @@
             <option value="address">Address</option>
           </select>
         </div>
+        <div class="startaddressrow" id="startAddressRow" hidden>
+          <label class="inputwrap"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z" />
+              <circle cx="12" cy="10" r="2.5" /></svg
+            ><input
+              id="startAddress"
+              placeholder="Search starting address…"
+              autocomplete="off"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-controls="startSuggestions"
+          /></label>
+          <div
+            class="suggestions"
+            id="startSuggestions"
+            role="listbox"
+            hidden
+          ></div>
+        </div>
         <div class="startselector">
           <label for="promptLang">Prompt language</label
           ><select id="promptLang">
@@ -106,32 +132,6 @@
             the group)</label
           >
           <div class="groupstatus" id="groupStatus" role="status"></div>
-        </div>
-        <div class="startaddressrow" id="startAddressRow" hidden>
-          <label class="inputwrap"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z" />
-              <circle cx="12" cy="10" r="2.5" /></svg
-            ><input
-              id="startAddress"
-              placeholder="Search starting address…"
-              autocomplete="off"
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded="false"
-              aria-controls="startSuggestions"
-          /></label>
-          <div
-            class="suggestions"
-            id="startSuggestions"
-            role="listbox"
-            hidden
-          ></div>
         </div>
         <div class="addrow">
           <label class="inputwrap"
