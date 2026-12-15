@@ -1270,15 +1270,16 @@ function updateExportBtn() {
   const btn = $("#gpxExportBtn");
   if (btn) btn.disabled = !routeData;
 }
-function downloadGPX(fileName) {
+function buildGpxBlob(fileName) {
   const gpx = buildGPX({
     name: fileName.replace(/\.gpx$/i, ""),
     stops: stops.filter((s) => !s.pending),
     coords: routeData.features[0].geometry.coordinates,
   });
-  const url = URL.createObjectURL(
-    new Blob([gpx], { type: "application/gpx+xml" }),
-  );
+  return new Blob([gpx], { type: "application/gpx+xml" });
+}
+function downloadGPX(fileName) {
+  const url = URL.createObjectURL(buildGpxBlob(fileName));
   const a = document.createElement("a");
   a.href = url;
   a.download = fileName;
@@ -3064,7 +3065,7 @@ function prepareNavProgress() {
   routeCumulative = buildCumulative(coords);
   annotateStepEnds(navSteps, routeCumulative);
   paceList = mergeTurnPaceNotes(
-    paceNotes(coords, routeCumulative),
+    paceNotes(coords, routeCumulative, speech.lang),
     navSteps,
     coords,
     routeCumulative,

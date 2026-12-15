@@ -934,7 +934,7 @@ test("rally pace notes: corners, grades, chaining, calling", () => {
   assert.equal(paceNoteText(notes[0], 183), "200, right 2, into left hairpin");
   assert.equal(
     paceNoteText(notes[0], 80, "fi"),
-    "80, oikea 2, heti vasen takapiikki",
+    "80, oikee nopee, heti vasen serpo",
   );
   assert.equal(paceGrade(500), 6);
   // Straight road: nothing to call.
@@ -1060,10 +1060,7 @@ test("pace notes: a straight longer than 1000 m is called in Finnish only", () =
   const st = notes.filter((n) => n.kind === "straight");
   assert.equal(st.length, 1);
   assert.ok(st[0].length > 1000);
-  assert.equal(
-    paceNoteText(st[0], 0, "fi"),
-    "Kutosta pyytää ja puita!",
-  );
+  assert.equal(paceNoteText(st[0], 0, "fi"), "Kutosta pyytää ja puita!");
   assert.equal(paceNoteText(st[0], 0, "en"), "");
   // Read as the straight opens, once, and not when long past.
   const fired = new Set();
@@ -1318,4 +1315,71 @@ test("GPX track guidance: a real gravel track gets bend prompts at sane spacing"
   );
   assert.equal(steps[0].instruction, "Aloita reittiä pitkin");
   assert.ok(steps.every((s) => !/[{}]/.test(s.instruction)));
+});
+
+test("Finnish rally words follow vauhtimurot.blogspot.com/p/rallinuotit.html", () => {
+  const note = (grade, mods = [], dir = "right") => ({
+    kind: "turn",
+    parts: [{ dir, grade, mods }],
+  });
+  const say = (n) => paceNoteText(n, 100, "fi");
+  // Täys, Helppo, Eri, Koo, Nopee, Hidas, Serpo: gentlest to tightest
+  assert.deepEqual(
+    [6, 5, 4, 3, 2, 1, 0].map((g) => say(note(g)).replace("100, oikee ", "")),
+    ["täys", "helppo", "eri", "koo", "nopee", "hidas", "serpo"],
+  );
+  assert.equal(say(note(2, ["tightens"])), "100, oikee nopee kirraa");
+  assert.equal(say(note(2, ["opens"], "left")), "100, vasen nopee aukee");
+  assert.equal(say(note(2, ["long"], "left")), "100, pitkä vasen nopee");
+});
+
+test("Finnish straight prompt: only on straights over 1 km, only at 80 km/h or more", () => {
+  const route = (straightM) => {
+    const c = [[24, 60]];
+    let lat = 60,
+      lon = 24,
+      h = 0;
+    const mPerLat = 111320,
+      mPerLon = 111320 * Math.cos((60 * Math.PI) / 180);
+    const go = (m) => {
+      for (let i = 0; i < m / 10; i++) {
+        lat += (10 * Math.cos((h * Math.PI) / 180)) / mPerLat;
+        lon += (10 * Math.sin((h * Math.PI) / 180)) / mPerLon;
+        c.push([lon, lat]);
+      }
+    };
+    const turn = () => {
+      for (let i = 0; i < 6; i++) {
+        h += 15;
+        go(10);
+      }
+    };
+    go(300);
+    turn();
+    go(straightM);
+    turn();
+    go(400);
+    return c;
+  };
+  const straights = (m) => {
+    const c = route(m);
+    return paceNotes(c, buildCumulative(c), "fi").filter(
+      (n) => n.kind === "straight",
+    );
+  };
+  assert.equal(straights(900).length, 0, "900 m is not called");
+  assert.equal(straights(1100).length, 1, "over 1 km is");
+  const [st] = straights(1100);
+  for (const [kmh, expected] of [
+    [40, false],
+    [79.9, false],
+    [80, true],
+    [110, true],
+  ]) {
+    const hit = paceAlert([st], st.at + 10, kmh / 3.6 + 1e-9, new Set());
+    assert.equal(!!hit, expected, `${kmh} km/h`);
+    if (hit)
+      assert.equal(paceNoteText(hit.note, 0, "fi"), "Kutosta pyytää ja puita!");
+  }
+  assert.equal(paceNoteText(st, 0, "en"), "");
 });

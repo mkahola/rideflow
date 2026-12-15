@@ -1287,7 +1287,7 @@ export function paceGrade(radiusM, angleDeg = 0) {
 
 // [{ at, end, dir: "left"|"right", grade, mods: ["tightens"|"opens"|"long"],
 //    parts: [{ dir, grade, mods }] }] ordered along the route (metres).
-export function paceNotes(coords, cumulative) {
+export function paceNotes(coords, cumulative, lang = "en") {
   if (!Array.isArray(coords) || coords.length < 3) return [];
   const pts = resampleRoute(coords, cumulative);
   if (pts.length < 6) return [];
@@ -1348,10 +1348,13 @@ export function paceNotes(coords, cumulative) {
       parts: [part],
     };
   });
-  // Only call corners of grade 5 or tighter, chain the ones that follow close.
+  // English uses its established numeric 1–5 scale. Finnish uses a word scale,
+  // which also includes the gentlest called corner as "täys".
+  const maxGrade = normalizePromptLang(lang) === "fi" ? 6 : 5;
+  // Chain the corners that follow close.
   const out = [];
   for (const n of notes) {
-    if (n.grade > 5) continue;
+    if (n.grade > maxGrade) continue;
     const prev = out[out.length - 1];
     if (prev && n.at - prev.end <= PACE_CHAIN_GAP_M && prev.parts.length < 3) {
       prev.parts.push(n.parts[0]);
@@ -1382,10 +1385,12 @@ const PACE_FI = {
   roundabout: "liikenneympyrä",
   ahead: "suoraan",
   left: "vasen",
-  right: "oikea",
-  hairpin: "takapiikki",
+  right: "oikee",
+  // Curve classes as on vauhtimurot.blogspot.com/p/rallinuotit.html, from the
+  // tightest (grade 0) to the gentlest: Täys, Helppo, Eri, Koo, Nopee, Hidas, Serpo.
+  grades: ["serpo", "hidas", "nopee", "koo", "eri", "helppo", "täys"],
   tightens: "kirraa",
-  opens: "aukeaa",
+  opens: "aukee",
   long: "pitkä",
   into: "heti",
 };
@@ -1394,15 +1399,20 @@ export function paceNoteText(note, distance, lang = "en") {
   // Finnish only; English says nothing about straights.
   if (note.kind === "straight") return fi ? PACE_FI.straight : "";
   const w = (k) => (fi ? PACE_FI[k] : k),
-    part = (p) =>
-      p.dir === "straight"
-        ? `${w("roundabout")} ${w("ahead")}`
-        : [
-            p.grade === 0
-              ? `${w(p.dir)} ${w("hairpin")}`
-              : `${w(p.dir)} ${p.grade}`,
-            ...p.mods.map(w),
-          ].join(" ");
+    part = (p) => {
+      if (p.dir === "straight") return `${w("roundabout")} ${w("ahead")}`;
+      if (!fi)
+        return [
+          p.grade === 0 ? `${w(p.dir)} hairpin` : `${w(p.dir)} ${p.grade}`,
+          ...p.mods.map(w),
+        ].join(" ");
+      const length = p.mods.includes("long") ? "pitkä " : "",
+        modifiers = p.mods.filter((mod) => mod !== "long").map(w);
+      return [
+        `${length}${w(p.dir)} ${PACE_FI.grades[p.grade] || PACE_FI.grades[6]}`,
+        ...modifiers,
+      ].join(" ");
+    };
   const d =
     distance >= 100
       ? Math.round(distance / 50) * 50
