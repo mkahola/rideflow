@@ -2088,6 +2088,44 @@ function restoreFullscreenAfterPicker() {
 function filePickerOpened() {
   fullscreenAfterPicker = true;
 }
+// Anything in the menu can take Android out of full screen (the on-screen
+// keyboard of an input, a dialog, the file picker) and leave the system bars
+// showing. Such use is noted, and full screen is asked for again when it ends:
+// the planner closes, a dialog closes, or the keyboard goes away.
+const markFullscreenPending = filePickerOpened;
+document.addEventListener(
+  "focusin",
+  (e) => {
+    if (e.target?.matches?.("input, select, textarea")) markFullscreenPending();
+  },
+  { passive: true },
+);
+document.addEventListener(
+  "focusout",
+  (e) => {
+    if (e.target?.matches?.("input, select, textarea"))
+      setTimeout(restoreFullscreenAfterPicker, 300); // after the keyboard hides
+  },
+  { passive: true },
+);
+for (const dialog of document.querySelectorAll("dialog")) {
+  new MutationObserver(() => {
+    if (dialog.open) markFullscreenPending();
+  }).observe(dialog, { attributes: true, attributeFilter: ["open"] });
+  dialog.addEventListener("close", () => restoreFullscreenAfterPicker());
+}
+// The on-screen keyboard resizes the visual viewport; when it shrinks back,
+// ask for full screen again.
+let lastViewportH = window.visualViewport?.height ?? window.innerHeight ?? 0;
+window.visualViewport?.addEventListener(
+  "resize",
+  () => {
+    const h = window.visualViewport.height;
+    if (h > lastViewportH + 80) restoreFullscreenAfterPicker();
+    lastViewportH = h;
+  },
+  { passive: true },
+);
 function exitAndroidFullscreen() {}
 document.addEventListener(
   "pointerup",
@@ -3222,11 +3260,14 @@ if ("AmbientLightSensor" in window) {
 autoTheme();
 function closePlanner() {
   $("#sidebar").classList.add("menu-hidden");
+  restoreFullscreenAfterPicker(); // back on the map: full screen
   $("#menuBtn").setAttribute("aria-expanded", "false");
   $("#menuBtn").setAttribute("aria-label", "Open route planner");
 }
 function togglePlanner() {
   let open = $("#sidebar").classList.toggle("menu-hidden") === false;
+  if (open) markFullscreenPending();
+  else restoreFullscreenAfterPicker(); // back on the map: full screen
   $("#menuBtn").setAttribute("aria-expanded", String(open));
   $("#menuBtn").setAttribute(
     "aria-label",

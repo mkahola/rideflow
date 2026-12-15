@@ -1378,7 +1378,7 @@ export function paceNotes(coords, cumulative) {
 }
 
 const PACE_FI = {
-  straight: "Kutosta pyytää ja puita!",
+  straight: "Suora aukeaa. Kutosta pyytää ja puita!",
   roundabout: "liikenneympyrä",
   ahead: "suoraan",
   left: "vasen",

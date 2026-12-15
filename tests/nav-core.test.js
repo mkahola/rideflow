@@ -1060,7 +1060,7 @@ test("pace notes: a straight longer than 1000 m is called in Finnish only", () =
   const st = notes.filter((n) => n.kind === "straight");
   assert.equal(st.length, 1);
   assert.ok(st[0].length > 1000);
-  assert.equal(paceNoteText(st[0], 0, "fi"), "Kutosta pyytää ja puita!");
+  assert.equal(paceNoteText(st[0], 0, "fi"), "Suora aukeaa. Kutosta pyytää ja puita!");
   assert.equal(paceNoteText(st[0], 0, "en"), "");
   // Read as the straight opens, once, and not when long past.
   const fired = new Set();
