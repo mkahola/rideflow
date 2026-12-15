@@ -1378,7 +1378,7 @@ export function paceNotes(coords, cumulative) {
 }
 
 const PACE_FI = {
-  straight: "Suora aukeaa. Kutosta pyytää ja puita!",
+  straight: "Kutosta pyytää ja puita!",
   roundabout: "liikenneympyrä",
   ahead: "suoraan",
   left: "vasen",
@@ -1415,7 +1415,8 @@ export const PACE_LEAD_S = 7,
   PACE_MAX_LEAD_M = 350,
   PACE_MIN_CALL_M = 35,
   PACE_NEAR_TURN_M = 70,
-  PACE_STRAIGHT_LATE_M = 250;
+  PACE_STRAIGHT_LATE_M = 250,
+  PACE_STRAIGHT_MIN_KMH = 80; // a straight is only called when riding this fast
 const TURN_PACE_PARTS = new Map([
   [0, { dir: "left", grade: 2 }],
   [1, { dir: "right", grade: 2 }],
@@ -1442,6 +1443,15 @@ export function paceAlert(notes, along, speedMs, fired, maneuverMeters = []) {
     const straight = n.kind === "straight",
       d = n.at - along;
     if (d > (straight ? 0 : lead)) break;
+    // A straight is only called at speed (80 km/h or more); while slower it
+    // stays open, so speeding up within the first PACE_STRAIGHT_LATE_M still
+    // calls it.
+    if (
+      straight &&
+      d >= -PACE_STRAIGHT_LATE_M &&
+      !(Number(speedMs) * 3.6 >= PACE_STRAIGHT_MIN_KMH)
+    )
+      continue;
     fired.add(n.at);
     // A straight is called as it opens, but not when it is already well under way.
     if (straight ? d < -PACE_STRAIGHT_LATE_M : d < PACE_MIN_CALL_M) continue;

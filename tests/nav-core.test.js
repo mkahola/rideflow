@@ -1060,14 +1060,39 @@ test("pace notes: a straight longer than 1000 m is called in Finnish only", () =
   const st = notes.filter((n) => n.kind === "straight");
   assert.equal(st.length, 1);
   assert.ok(st[0].length > 1000);
-  assert.equal(paceNoteText(st[0], 0, "fi"), "Suora aukeaa. Kutosta pyytää ja puita!");
+  assert.equal(
+    paceNoteText(st[0], 0, "fi"),
+    "Kutosta pyytää ja puita!",
+  );
   assert.equal(paceNoteText(st[0], 0, "en"), "");
   // Read as the straight opens, once, and not when long past.
   const fired = new Set();
-  const hit = paceAlert(notes, st[0].at + 5, 20, fired);
+  const hit = paceAlert(notes, st[0].at + 5, 25, fired);
   assert.equal(hit.note.kind, "straight");
-  assert.equal(paceAlert(notes, st[0].at + 10, 20, fired), null);
-  assert.equal(paceAlert(notes, st[0].at + 900, 20, new Set()), null);
+  assert.equal(paceAlert(notes, st[0].at + 10, 25, fired), null);
+  assert.equal(paceAlert(notes, st[0].at + 900, 25, new Set()), null);
+  // ...but only at 80 km/h or more.
+  const kmh = (v) => v / 3.6;
+  const slow = new Set();
+  assert.equal(paceAlert(notes, st[0].at + 5, kmh(79), slow), null, "79 km/h");
+  assert.equal(paceAlert(notes, st[0].at + 5, null, slow), null, "no speed");
+  assert.equal(slow.has(st[0].at), false, "stays open while too slow");
+  // speeding up within the first 250 m of the straight still calls it
+  assert.equal(
+    paceAlert(notes, st[0].at + 150, kmh(95), slow).note.kind,
+    "straight",
+  );
+  assert.equal(slow.has(st[0].at), true);
+  // 80 km/h exactly is enough
+  assert.equal(
+    paceAlert(notes, st[0].at, kmh(80) + 1e-9, new Set()).note.kind,
+    "straight",
+  );
+  // too late: fast only after 250 m into the straight -> silent, and done
+  const late = new Set();
+  assert.equal(paceAlert(notes, st[0].at + 100, kmh(60), late), null);
+  assert.equal(paceAlert(notes, st[0].at + 300, kmh(120), late), null);
+  assert.equal(late.has(st[0].at), true);
 });
 
 test("streetViewUrl opens Google Street View at the waypoint", () => {
