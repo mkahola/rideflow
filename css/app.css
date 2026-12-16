@@ -1212,6 +1212,9 @@ body.heading-up #map {
 .leaflet-control-container .leaflet-top,
 .leaflet-control-container .leaflet-bottom {
   position: fixed;
+  /* Leaflet's own 1000 put them on top of the menu (z-index 500/700); keep them
+     above the map but behind the menu and the other panels. */
+  z-index: 400;
 }
 body.navigation-active .leaflet-control-container,
 body.heading-up .leaflet-control-container {
