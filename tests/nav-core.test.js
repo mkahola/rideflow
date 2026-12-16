@@ -1325,8 +1325,8 @@ test("Finnish rally words follow vauhtimurot.blogspot.com/p/rallinuotit.html", (
   const say = (n) => paceNoteText(n, 100, "fi");
   // Täys, Helppo, Eri, Koo, Nopee, Hidas, Serpo: gentlest to tightest
   assert.deepEqual(
-    [6, 5, 4, 3, 2, 1, 0].map((g) => say(note(g)).replace("100, oikee ", "")),
-    ["täys", "helppo", "eri", "koo", "nopee", "hidas", "serpo"],
+    [9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map((g) => say(note(g)).replace("100, oikee ", "")),
+    ["täys", "täys miinus", "helppo plus" ,"helppo", "helppo miinus", "eri", "koo", "nopee", "hidas", "serpo"],
   );
   assert.equal(say(note(2, ["tightens"])), "100, oikee nopee kirraa");
   assert.equal(say(note(2, ["opens"], "left")), "100, vasen nopee aukee");

@@ -1390,7 +1390,7 @@ const PACE_FI = {
   right: "oikee",
   // Curve classes as on vauhtimurot.blogspot.com/p/rallinuotit.html, from the
   // tightest (grade 0) to the gentlest: Täys, Helppo, Eri, Koo, Nopee, Hidas, Serpo.
-  grades: ["serpo", "hidas", "nopee", "koo", "eri", "helppo", "täys"],
+  grades: ["serpo", "hidas", "nopee", "koo", "eri", "helppo miinus", "helppo", "helppo plus", "täys miinus", "täys"],
   tightens: "kirraa",
   tightensHard: "kirraa pirusti",
   opens: "aukee",
