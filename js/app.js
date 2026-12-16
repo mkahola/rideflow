@@ -47,6 +47,8 @@ import {
 } from "./nav-core.js";
 import {
   OFFLINE_CACHE,
+  OFFLINE_STREET_MAX_TILES,
+  OFFLINE_STREET_PLAN,
   clearOffline,
   countSavedTiles,
   downloadTiles,
@@ -1516,6 +1518,11 @@ async function buildRoute({
 }
 // ---- Offline map: save the map along a planned route, ride without signal ----
 const offlineTileUrl = (z, x, y) => `${ORS_PROXY}/tiles/${z}/${x}/${y}.png`;
+const offlineStreetTileUrl = (z, x, y) =>
+  BASE_MAPS.street.url
+    .replace("{z}", z)
+    .replace("{x}", x)
+    .replace("{y}", y);
 let savedRoute = null; // last saved/loaded route; used when routing is unreachable
 let offlineJob = null; // AbortController while a download runs
 const sameRoute = (a, b) =>
@@ -1553,10 +1560,10 @@ async function refreshOfflineState() {
     if (saved && !offlineJob) {
       const n = await countSavedTiles(cache);
       $("#offlineInfo").textContent =
-        `Saved: ${saved.name} · ${n} map tiles (≈${mb(n * 30000)})${saved.complete ? "" : " · incomplete"}`;
+        `Saved: ${saved.name} · Maastokartta + 2D street map · ${n} tiles (≈${mb(n * 30000)})${saved.complete ? "" : " · incomplete"}`;
     } else if (!offlineJob) {
       $("#offlineInfo").textContent =
-        "Plan a route, then save its Maastokartta map to ride without signal.";
+        "Plan a route, then save Maastokartta and 2D street map tiles along it for offline use.";
     }
   } catch {}
   offlineButtons();
@@ -1564,15 +1571,26 @@ async function refreshOfflineState() {
 function setOfflineProgress(done, total) {
   $("#offlineBar").hidden = false;
   $("#offlineBarFill").style.width = `${total ? (done / total) * 100 : 0}%`;
-  $("#offlineInfo").textContent = `Saving map… ${done} / ${total} tiles`;
+  $("#offlineInfo").textContent = `Saving maps… ${done} / ${total} tiles`;
 }
 async function saveOfflineMap() {
   if (offlineJob || !routeData) return;
   const coords = routeData.features[0].geometry.coordinates;
-  const plan = planOfflineTiles(coords, offlineTileUrl);
+  const topoPlan = planOfflineTiles(coords, offlineTileUrl);
+  const streetPlan = planOfflineTiles(
+    coords,
+    offlineStreetTileUrl,
+    OFFLINE_STREET_PLAN,
+    OFFLINE_STREET_MAX_TILES,
+  );
+  const plan = {
+    urls: [...topoPlan.urls, ...streetPlan.urls],
+    count: topoPlan.count + streetPlan.count,
+    tooMany: topoPlan.tooMany || streetPlan.tooMany,
+  };
   if (plan.tooMany) {
     $("#offlineInfo").textContent =
-      "This route is too long to save in one go. Save it in shorter parts.";
+      "This route is too long to save both maps in one go. Save it in shorter parts.";
     return notify("Route too long to save offline");
   }
   const estimate = plan.count * 30000;
@@ -1580,7 +1598,7 @@ async function saveOfflineMap() {
     const { quota, usage } = await navigator.storage.estimate();
     if (quota && quota - usage < estimate * 1.2) {
       $("#offlineInfo").textContent =
-        `Not enough free storage (need ≈${mb(estimate)}).`;
+        `Not enough free storage for both maps (need ≈${mb(estimate)}).`;
       return notify("Not enough storage for the offline map");
     }
   } catch {}
@@ -1593,7 +1611,7 @@ async function saveOfflineMap() {
   offlineJob = ctrl;
   offlineButtons();
   setOfflineProgress(0, plan.count);
-  $("#offlineInfo").textContent = "Looking up speed limits…";
+  $("#offlineInfo").textContent = "Preparing offline maps…";
   const limits = speedLimits ?? (await loadSpeedLimits());
   const cams = cameras ?? (await loadCameras());
   const meta = {

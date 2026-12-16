@@ -92,10 +92,11 @@ remembered. Topographic tiles come through the Worker (`/tiles/{z}/{x}/{y}.png`)
 so the NLS API key stays server side. NLS tiles stop at zoom 16; closer views
 scale them up, so the default navigation zoom on that map is 16 (street: 17).
 
-**Offline:** plan a route, open the menu and tap _Save map for this route_. The
-app downloads Maastokartta tiles in a corridor around the route (about 5 km
-wide at overview zooms, 1.5 km at zooms 15-16, roughly 30 KB per tile) into
-Cache Storage (`rideflow-offline-v1`) together with the route itself. Without
+**Offline:** plan a route, open the menu and tap _Save maps for this route_. The
+app downloads both Maastokartta and 2D street map tiles in corridors around the
+route (about 5 km wide at overview zooms, narrowing to 250 m for street tiles
+at zoom 17; roughly 30 KB per tile) into Cache Storage (`rideflow-offline-v1`)
+together with the route itself. Without
 signal, open the app, tap _Load saved route_ and _Navigate_: the map comes from
 the saved tiles and guidance runs from the saved route. Rerouting and address
 search need signal; if you leave the route offline the app tells you to follow
@@ -122,7 +123,7 @@ the road you are on, or a grey "-" when it is unknown. Limits are OSM
 `maxspeed` tags: when navigation starts the app asks the Worker (`POST
 /maxspeed`, which queries the public Overpass API) for the roads along the
 route, matches them to the route once, and then just looks up your distance
-along the route, so it works offline. _Save map for this route_ stores the
+along the route, so it works offline. _Save maps for this route_ stores the
 limits with the route. Roads without a `maxspeed` tag show "-" (a gap shorter
 than 250 m keeps the previous limit). Seasonal and variable limits are not
 handled.

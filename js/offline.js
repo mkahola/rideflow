@@ -10,8 +10,7 @@ export const OFFLINE_CACHE = "rideflow-offline-v1";
 const ROUTE_PATH = "/__rideflow/saved-route.json";
 
 // How much map to save around the route. Wider and shallower where the rider
-// only needs an overview, narrow and detailed where the navigation view lives
-// (the app never zooms in past the service's zoom 16 tiles, it scales them).
+// only needs an overview, narrow and detailed where the navigation view lives.
 export const OFFLINE_PLAN = [
   { zooms: [8, 9, 10, 11, 12], bufferM: 5000 },
   { zooms: [13, 14], bufferM: 3000 },
@@ -19,18 +18,33 @@ export const OFFLINE_PLAN = [
 ];
 export const OFFLINE_MAX_TILES = 15000;
 
+// Street tiles include the closer zooms used while navigating. Keep their
+// corridor tighter at high zooms so route downloads stay within practical size.
+export const OFFLINE_STREET_PLAN = [
+  { zooms: [8, 9, 10, 11, 12], bufferM: 5000 },
+  { zooms: [13, 14], bufferM: 3000 },
+  { zooms: [15, 16], bufferM: 1500 },
+  { zooms: [17], bufferM: 250 },
+];
+export const OFFLINE_STREET_MAX_TILES = 15000;
+
 // Tile URLs to save for a route (coords are [lon, lat] pairs).
 // Returns { urls, count, tooMany }.
-export function planOfflineTiles(coords, tileUrl, plan = OFFLINE_PLAN) {
+export function planOfflineTiles(
+  coords,
+  tileUrl,
+  plan = OFFLINE_PLAN,
+  maxTiles = OFFLINE_MAX_TILES,
+) {
   const urls = [];
   let tooMany = false;
   for (const part of plan) {
     const { tiles, tooMany: over } = tilesForCorridor(coords, {
       ...part,
-      maxTiles: OFFLINE_MAX_TILES,
+      maxTiles,
     });
     for (const [z, x, y] of tiles) urls.push(tileUrl(z, x, y));
-    if (over || urls.length > OFFLINE_MAX_TILES) {
+    if (over || urls.length > maxTiles) {
       tooMany = true;
       break;
     }
