@@ -1531,6 +1531,7 @@ const offlineStreetTileUrl = (z, x, y) =>
   BASE_MAPS.street.url.replace("{z}", z).replace("{x}", x).replace("{y}", y);
 let savedRoute = null; // last saved/loaded route; used when routing is unreachable
 let offlineJob = null; // AbortController while a download runs
+let offlineTileDownloadActive = false;
 const sameRoute = (a, b) =>
   a.length === b.length &&
   Math.abs(a.at(-1).lat - b.at(-1).lat) < 1e-5 &&
@@ -1545,8 +1546,10 @@ function savedRouteFor(stopList, err) {
 const mb = (bytes) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 function offlineButtons() {
   const busy = !!offlineJob;
+  const canCancel = busy && offlineTileDownloadActive;
   $("#offlineSave").disabled = busy || !routeData || !window.caches;
-  $("#offlineCancel").hidden = !busy;
+  $("#offlineCancel").hidden = !canCancel;
+  $("#offlineCancel").disabled = !canCancel;
   $("#offlineSave").hidden = busy;
   $("#offlineLoad").hidden = busy || !savedRoute;
   $("#offlineClear").hidden = busy || !savedRoute;
@@ -1642,19 +1645,25 @@ async function saveOfflineMap() {
     const cache = await openOfflineCache();
     await writeSavedRoute(cache, { ...meta, complete: false });
     savedRoute = { ...meta, complete: false };
+    offlineTileDownloadActive = true;
+    offlineButtons();
     result = await downloadTiles({
       urls: plan.urls,
       cache,
       signal: ctrl.signal,
       onProgress: (p) => setOfflineProgress(p.done, p.total),
     });
+    offlineTileDownloadActive = false;
+    offlineButtons();
     const complete = result.reason === "done" && result.failed === 0;
     savedRoute = { ...meta, complete };
     await writeSavedRoute(cache, savedRoute);
   } catch (e) {
     notify("Offline map failed · " + e.message);
   } finally {
+    offlineTileDownloadActive = false;
     offlineJob = null;
+    offlineButtons();
     $("#offlineBar").hidden = true;
   }
   await refreshOfflineState();
