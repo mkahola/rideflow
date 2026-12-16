@@ -1456,3 +1456,36 @@ test("rankPlaces: the place named like the city, in the city, beats the city's o
     "the far venue comes after the city",
   );
 });
+
+test("dedupePlaces: one suggestion per place, the best ranked one stays", async () => {
+  const { dedupePlaces } = await import("../js/nav-core.js");
+  const p = (label, lat, lon) => ({
+    name: label.split(",")[0],
+    label,
+    lat,
+    lon,
+  });
+  const list = [
+    p("Helsinki, Suomi", 60.171779, 24.941355), // the station
+    p("Helsinki, Suomi", 60.20787, 24.99935), // the city's own point, 4.5 km away
+    p("Kamppi, Helsinki, Suomi", 60.1685, 24.9317),
+    p("Kamppi, Helsinki, Suomi", 60.1689, 24.9322),
+    p("Tampere, Suomi", 61.4978, 23.761),
+    p("tampere, suomi", 61.4981, 23.7737),
+    p("Lasihytti, Nokia, Suomi", 61.47, 23.5),
+    p("Lasihytti, Nokia, Suomi", 62.9, 27.7), // same name, 200 km away: a different place
+  ];
+  const out = dedupePlaces(list);
+  assert.deepEqual(
+    out.map((x) => [x.label, x.lat]),
+    [
+      ["Helsinki, Suomi", 60.171779],
+      ["Kamppi, Helsinki, Suomi", 60.1685],
+      ["Tampere, Suomi", 61.4978],
+      ["Lasihytti, Nokia, Suomi", 61.47],
+      ["Lasihytti, Nokia, Suomi", 62.9],
+    ],
+  );
+  assert.deepEqual(dedupePlaces([]), []);
+  assert.deepEqual(dedupePlaces(undefined), []);
+});

@@ -42,6 +42,7 @@ import {
   turnInstruction,
   formatKmLeft,
   rankPlaces,
+  dedupePlaces,
   cleanInstruction,
 } from "./nav-core.js";
 import {
@@ -813,9 +814,11 @@ async function searchPlaces(q, signal) {
     data = await requestPlaceSearch("/geocode/search", q, center, signal);
     features = data.features || [];
   }
-  return rankPlaces(features, q)
-    .map(placeFromFeature)
-    .filter((p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  return dedupePlaces(
+    rankPlaces(features, q)
+      .map(placeFromFeature)
+      .filter((p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon)),
+  );
 }
 function hideStartSuggestions() {
   const box = $("#startSuggestions");

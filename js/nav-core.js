@@ -1600,3 +1600,24 @@ export function rankPlaces(features, query) {
     .sort((a, b) => a.s - b.s || a.i - b.i)
     .map((x) => x.f);
 }
+
+// The service often lists one place twice: as a venue and as a locality or
+// neighbourhood ("Helsinki, Suomi" for the railway station and for the city,
+// "Kamppi", "Tampere", ...). The suggestions show the same text, so the first
+// (best ranked) is kept and a later one with the same label within
+// PLACE_DUPLICATE_KM is dropped. Same label far apart (two different places
+// with one name) both stay.
+export const PLACE_DUPLICATE_KM = 10;
+export function dedupePlaces(places) {
+  const kept = [];
+  for (const p of places || []) {
+    const key = placeKey(p?.label || p?.name);
+    const dup = kept.some(
+      (k) =>
+        placeKey(k.label || k.name) === key &&
+        haversine([k.lon, k.lat], [p.lon, p.lat]) <= PLACE_DUPLICATE_KM * 1000,
+    );
+    if (!dup) kept.push(p);
+  }
+  return kept;
+}
