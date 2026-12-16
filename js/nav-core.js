@@ -1285,7 +1285,7 @@ export function paceGrade(radiusM, angleDeg = 0) {
   return 6;
 }
 
-// [{ at, end, dir: "left"|"right", grade, mods: ["tightens"|"opens"|"long"],
+// [{ at, end, dir: "left"|"right", grade, mods: ["tightens"|"tightensHard"|"opens"|"long"],
 //    parts: [{ dir, grade, mods }] }] ordered along the route (metres).
 export function paceNotes(coords, cumulative, lang = "en") {
   if (!Array.isArray(coords) || coords.length < 3) return [];
@@ -1333,7 +1333,9 @@ export function paceNotes(coords, cumulative, lang = "en") {
       r2 = avg(c.radii.slice(half)),
       length = (c.to - c.from + 1) * PACE_STEP_M,
       mods = [];
-    if (r2 < r1 * 0.7) mods.push("tightens");
+    // Radius at the end half or less of the start: "kirraa pirusti" in Finnish.
+    if (r2 < r1 * PACE_TIGHTENS_HARD) mods.push("tightensHard");
+    else if (r2 < r1 * 0.7) mods.push("tightens");
     else if (r2 > r1 * 1.4) mods.push("opens");
     if (length > 120 && c.angle > 40) mods.push("long");
     const part = {
@@ -1390,6 +1392,7 @@ const PACE_FI = {
   // tightest (grade 0) to the gentlest: Täys, Helppo, Eri, Koo, Nopee, Hidas, Serpo.
   grades: ["serpo", "hidas", "nopee", "koo", "eri", "helppo", "täys"],
   tightens: "kirraa",
+  tightensHard: "kirraa pirusti",
   opens: "aukee",
   long: "pitkä",
   into: "heti",
@@ -1398,7 +1401,9 @@ export function paceNoteText(note, distance, lang = "en") {
   const fi = normalizePromptLang(lang) === "fi";
   // Finnish only; English says nothing about straights.
   if (note.kind === "straight") return fi ? PACE_FI.straight : "";
-  const w = (k) => (fi ? PACE_FI[k] : k),
+  // English keeps one word for any tightening; Finnish tells "kirraa" from
+  // "kirraa pirusti" (tightens a lot).
+  const w = (k) => (fi ? PACE_FI[k] : k === "tightensHard" ? "tightens" : k),
     part = (p) => {
       if (p.dir === "straight") return `${w("roundabout")} ${w("ahead")}`;
       if (!fi)
@@ -1421,6 +1426,7 @@ export function paceNoteText(note, distance, lang = "en") {
 }
 
 export const PACE_LEAD_S = 7,
+  PACE_TIGHTENS_HARD = 0.5,
   PACE_MIN_LEAD_M = 120,
   PACE_MAX_LEAD_M = 350,
   PACE_MIN_CALL_M = 35,

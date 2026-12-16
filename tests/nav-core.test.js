@@ -1489,3 +1489,64 @@ test("dedupePlaces: one suggestion per place, the best ranked one stays", async 
   assert.deepEqual(dedupePlaces([]), []);
   assert.deepEqual(dedupePlaces(undefined), []);
 });
+
+test("Finnish rally: a corner that tightens hard is 'kirraa pirusti', a milder one 'kirraa'", () => {
+  const note = (mods) => ({
+    kind: "turn",
+    parts: [{ dir: "right", grade: 2, mods }],
+  });
+  assert.equal(
+    paceNoteText(note(["tightensHard"]), 100, "fi"),
+    "100, oikee nopee kirraa pirusti",
+  );
+  assert.equal(
+    paceNoteText(note(["tightens"]), 100, "fi"),
+    "100, oikee nopee kirraa",
+  );
+  assert.equal(
+    paceNoteText(note(["long", "tightensHard"]), 100, "fi"),
+    "100, pitkä oikee nopee kirraa pirusti",
+  );
+  // English has one word for both
+  assert.equal(
+    paceNoteText(note(["tightensHard"]), 100),
+    "100, right 2 tightens",
+  );
+  assert.equal(paceNoteText(note(["tightens"]), 100), "100, right 2 tightens");
+});
+
+test("pace notes: the corner's radius at its end decides 'tightens' or 'tightens hard'", () => {
+  // Heading turns by `rates[i]` degrees per 10 m step: a bigger rate = a smaller radius.
+  const modsFor = (rates) => {
+    const c = [[24, 60]];
+    let lat = 60,
+      lon = 24,
+      h = 0;
+    const mPerLat = 111320,
+      mPerLon = 111320 * Math.cos((60 * Math.PI) / 180);
+    const go = (steps, rate) => {
+      for (let i = 0; i < steps; i++) {
+        h += typeof rate === "function" ? rate(i) : rate;
+        lat += (10 * Math.cos((h * Math.PI) / 180)) / mPerLat;
+        lon += (10 * Math.sin((h * Math.PI) / 180)) / mPerLon;
+        c.push([lon, lat]);
+      }
+    };
+    go(40, 0);
+    go(rates.length, (i) => rates[i]);
+    go(60, 0);
+    return paceNotes(c, buildCumulative(c), "fi").flatMap((n) =>
+      n.parts.flatMap((p) => p.mods),
+    );
+  };
+  const ramp = (from, to, n) =>
+    Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1));
+  const hard = modsFor(ramp(3, 22, 12)); // the radius ends up at under half
+  const mild = modsFor(ramp(5, 16, 12)); // tightens, but not by half
+  const steady = modsFor(Array(12).fill(8));
+  assert.ok(hard.includes("tightensHard"), `hard: ${hard}`);
+  assert.ok(!hard.includes("tightens"));
+  assert.ok(mild.includes("tightens"), `mild: ${mild}`);
+  assert.ok(!mild.includes("tightensHard"));
+  assert.ok(!steady.some((m) => m.startsWith("tightens")), `steady: ${steady}`);
+});
