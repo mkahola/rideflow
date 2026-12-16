@@ -1383,3 +1383,36 @@ test("Finnish straight prompt: only on straights over 1 km, only at 80 km/h or m
   }
   assert.equal(paceNoteText(st, 0, "en"), "");
 });
+
+test("rankPlaces: the city named exactly as typed comes before nearby streets and venues", async () => {
+  const { rankPlaces } = await import("../js/nav-core.js");
+  const f = (name, layer, extra = {}) => ({
+    properties: { name, layer, ...extra },
+  });
+  const results = [
+    f("Helsinginkatu", "street", { locality: "Pori" }),
+    f("Helsinki", "venue", { locality: "Tampere" }),
+    f("Helsinki", "locality", { region: "Uusimaa" }),
+    f("Helsinki-Vantaa Airport", "venue", { locality: "Vantaa" }),
+    f("Kamppi", "neighbourhood", { locality: "Helsinki" }),
+  ];
+  const ranked = rankPlaces(results, " helsinki ");
+  assert.deepEqual(
+    ranked.map((r) => `${r.properties.name}/${r.properties.layer}`),
+    [
+      "Helsinki/locality",
+      "Helsinki/venue",
+      "Kamppi/neighbourhood", // lies in Helsinki
+      "Helsinginkatu/street",
+      "Helsinki-Vantaa Airport/venue",
+    ],
+  );
+  // nothing to prefer: the original order stays
+  const other = [f("Aurakatu", "street"), f("Aurajoki", "water")];
+  assert.deepEqual(rankPlaces(other, "aura"), other);
+  assert.deepEqual(rankPlaces([], "x"), []);
+  assert.deepEqual(rankPlaces(undefined, "x"), []);
+  // "Ää" style names compare in canonical form
+  const ae = [f("Hämeenlinna", "locality")];
+  assert.equal(rankPlaces(ae, "Ha\u0308meenlinna")[0], ae[0]);
+});

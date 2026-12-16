@@ -1540,3 +1540,42 @@ export function formatKmLeft(meters) {
   const tenth = Math.round(km * 10) / 10;
   return tenth >= 10 ? String(Math.round(km)) : tenth.toFixed(1);
 }
+
+// Place-search results come ordered by text score plus a boost for nearness to
+// the search focus point, so a street, venue or small place whose name merely
+// contains the query ("Helsinginkatu", a pub "Helsinki") can outrank the city
+// itself when the rider is somewhere else. Results whose name is exactly the
+// query come first, and among those towns and cities before streets and
+// venues. The order is otherwise kept (stable).
+const PLACE_ADMIN_LAYERS = [
+  "locality",
+  "localadmin",
+  "county",
+  "macrocounty",
+  "region",
+  "macroregion",
+  "country",
+];
+const placeKey = (s) =>
+  String(s ?? "")
+    .normalize("NFC")
+    .trim()
+    .toLowerCase();
+export function rankPlaces(features, query) {
+  const q = placeKey(query);
+  if (!q || !Array.isArray(features)) return features || [];
+  const score = (f) => {
+    const p = f?.properties || {};
+    const names = [p.name, p.locality, p.localadmin, p.county, p.region].map(
+      placeKey,
+    );
+    const exactName = placeKey(p.name) === q;
+    if (exactName && PLACE_ADMIN_LAYERS.includes(p.layer)) return 0;
+    if (exactName) return 1;
+    return names.includes(q) ? 2 : 3;
+  };
+  return features
+    .map((f, i) => ({ f, i, s: score(f) }))
+    .sort((a, b) => a.s - b.s || a.i - b.i)
+    .map((x) => x.f);
+}
