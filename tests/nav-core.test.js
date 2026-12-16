@@ -1416,3 +1416,43 @@ test("rankPlaces: the city named exactly as typed comes before nearby streets an
   const ae = [f("Hämeenlinna", "locality")];
   assert.equal(rankPlaces(ae, "Ha\u0308meenlinna")[0], ae[0]);
 });
+
+test("rankPlaces: the place named like the city, in the city, beats the city's own centre point", async () => {
+  const { rankPlaces } = await import("../js/nav-core.js");
+  // The real answer for "Helsinki" (layer, name, lat, lon), as the service sends it.
+  const rows = [
+    ["locality", "Helsinki", 60.20787, 24.99935],
+    ["locality", "Teekkarikylä", 60.18959, 24.83502],
+    ["venue", "Stockmann Helsinki", 60.167758, 24.942733],
+    ["venue", "Helsinki", 60.171779, 24.941355], // the railway station, Asemaaukio
+    ["venue", "World Trade Center Helsinki", 60.16894, 24.94408],
+    ["venue", "Casino Helsinki", 60.171823, 24.945464],
+  ];
+  const features = rows.map(([layer, name, lat, lon]) => ({
+    properties: { layer, name },
+    geometry: { coordinates: [lon, lat] },
+  }));
+  const ranked = rankPlaces(features, "Helsinki");
+  assert.deepEqual(ranked[0].geometry.coordinates, [24.941355, 60.171779]);
+  assert.equal(ranked[1].properties.layer, "locality", "the city is second");
+  assert.equal(ranked[1].properties.name, "Helsinki");
+  assert.equal(ranked.length, rows.length);
+  // a venue with the same name far from the city does not take over
+  const far = [
+    ...features,
+    {
+      properties: { layer: "venue", name: "Helsinki" },
+      geometry: { coordinates: [23.76, 61.5] },
+    },
+  ];
+  const r2 = rankPlaces(far, "Helsinki");
+  assert.deepEqual(r2[0].geometry.coordinates, [24.941355, 60.171779]);
+  assert.ok(
+    r2.findIndex((x) => x.geometry.coordinates[1] === 61.5) >
+      r2.findIndex(
+        (x) =>
+          x.properties.layer === "locality" && x.properties.name === "Helsinki",
+      ),
+    "the far venue comes after the city",
+  );
+});

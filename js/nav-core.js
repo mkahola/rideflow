@@ -1561,18 +1561,39 @@ const placeKey = (s) =>
     .normalize("NFC")
     .trim()
     .toLowerCase();
+// A city's own point is the centre of its whole area (for Helsinki that is
+// 4.5 km north-east of the centre, by Vallila), a poor place to start a route.
+// Finnish stations and the like are named after the city ("Helsinki" = the
+// central railway station), so a place named exactly as typed that lies within
+// PLACE_CENTRE_KM of the city's point is the better "centre" and comes first.
+export const PLACE_CENTRE_KM = 20;
+const placePoint = (f) => {
+  const c = f?.geometry?.coordinates;
+  return Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1])
+    ? [Number(c[0]), Number(c[1])]
+    : null;
+};
 export function rankPlaces(features, query) {
   const q = placeKey(query);
   if (!q || !Array.isArray(features)) return features || [];
+  const exact = (f) => placeKey(f?.properties?.name) === q,
+    isCity = (f) => exact(f) && PLACE_ADMIN_LAYERS.includes(f.properties.layer),
+    cityPoints = features.filter(isCity).map(placePoint).filter(Boolean),
+    inCity = (f) => {
+      const pt = placePoint(f);
+      return (
+        pt && cityPoints.some((c) => haversine(c, pt) <= PLACE_CENTRE_KM * 1000)
+      );
+    };
   const score = (f) => {
     const p = f?.properties || {};
     const names = [p.name, p.locality, p.localadmin, p.county, p.region].map(
       placeKey,
     );
-    const exactName = placeKey(p.name) === q;
-    if (exactName && PLACE_ADMIN_LAYERS.includes(p.layer)) return 0;
-    if (exactName) return 1;
-    return names.includes(q) ? 2 : 3;
+    if (exact(f) && !isCity(f) && inCity(f)) return 0; // the station, the centre
+    if (isCity(f)) return 1;
+    if (exact(f)) return 2;
+    return names.includes(q) ? 3 : 4;
   };
   return features
     .map((f, i) => ({ f, i, s: score(f) }))
