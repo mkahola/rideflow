@@ -187,6 +187,10 @@
               <option value="topo">Topographic (Maastokartta)</option>
             </select></label
           >
+          <label
+            ><input type="checkbox" id="trafficMessages" checked /> Traffic
+            messages (Digitraffic)</label
+          >
         </fieldset>
         <fieldset class="routeopts offline" id="offlineBox">
           <legend class="eyebrow">OFFLINE</legend>
@@ -344,8 +348,10 @@
           <p>
             They go to map and routing providers: OpenRouteService (through
             Kafferacer's own relay on Cloudflare), OpenStreetMap services
-            (OpenStreetMap tiles and the Overpass API) and OpenFreeMap. The
-            relay does not store or log the requests. Like any website, these
+            (OpenStreetMap tiles and the Overpass API), OpenFreeMap and
+            Fintraffic's Digitraffic (road traffic messages, fetched through the
+            relay for the whole country; your location is not sent). The relay
+            does not store or log the requests. Like any website, these
             providers can see your IP address and handle it under their own
             privacy policies.
           </p>
@@ -426,6 +432,9 @@
         <div class="camerabox" id="cameraBox" hidden role="status">
           <img src="./assets/speed-camera.png" width="34" height="34" alt="" />
           <span id="cameraText"></span>
+        </div>
+        <div class="camerabox trafficbox" id="trafficBox" hidden role="status">
+          <span id="trafficText"></span>
         </div>
         <div class="navbanner" id="navBanner" hidden>
           <div class="navarrow" id="navArrow">↑</div>

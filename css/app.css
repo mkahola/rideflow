@@ -1345,6 +1345,44 @@ body.heading-up .leaflet-control-container {
 .camerabox[hidden] {
   display: none;
 }
+/* Traffic messages: pins and the warning box under the camera box */
+.traffic-pin {
+  background: none;
+  border: 0;
+}
+.traffic-dot {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  color: #fff;
+  font:
+    700 15px/1 Arial,
+    Helvetica,
+    sans-serif;
+  background: #6b7280;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.traffic-dot.accident {
+  background: #d7263d;
+}
+.traffic-dot.closure {
+  background: #7a1020;
+}
+.traffic-dot.hazard {
+  background: #f08a00;
+}
+.camerabox.trafficbox {
+  top: 262px;
+  border-color: #f08a00;
+}
+@media (orientation: landscape) {
+  .camerabox.trafficbox {
+    top: 72px;
+  }
+}
 @media (orientation: landscape) {
   .camerabox {
     top: 12px;

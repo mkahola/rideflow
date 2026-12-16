@@ -6,6 +6,7 @@
 //   GET  /geocode/search
 //   POST /maxspeed                (speed limits near a route, from OpenStreetMap)
 //   POST /cameras                 (fixed speed cameras near a route, OpenStreetMap)
+//   GET  /traffic?lang=fi|en      (accidents, closures and hazards, Digitraffic / Fintraffic)
 //   GET  /tiles/{z}/{x}/{y}.png   (National Land Survey of Finland map tiles)
 //
 // What it adds over a plain pass-through:
@@ -301,6 +302,159 @@ function cameraDirection(tags = {}) {
     ? n % 360
     : null;
 }
+// ---- Traffic messages (Digitraffic, Fintraffic; open data, CC BY 4.0) -------
+// Accidents, closures, hazards and disruptions on Finnish roads. The upstream
+// message is large; the app gets a compact list. No location is sent to anyone:
+// the whole country is returned and the app picks what lies on the route.
+const TRAFFIC_URL =
+  "https://tie.digitraffic.fi/api/traffic-message/v2/traffic-announcements";
+const TRAFFIC_MAX_ITEMS = 400,
+  TRAFFIC_LINE_POINTS = 12,
+  TRAFFIC_START_AHEAD_MS = 2 * 3600 * 1000;
+const roundCoord = (n) => Math.round(n * 1e5) / 1e5;
+const firstNumbers = (c) => {
+  // The first [lon, lat] of any GeoJSON coordinates.
+  while (Array.isArray(c) && Array.isArray(c[0])) c = c[0];
+  return Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1])
+    ? [c[0], c[1]]
+    : null;
+};
+const lineOf = (geometry) => {
+  // LineString or the first line of a MultiLineString, thinned out.
+  let c = geometry?.coordinates;
+  if (geometry?.type === "MultiLineString") c = c?.[0];
+  else if (geometry?.type !== "LineString") return null;
+  if (!Array.isArray(c) || c.length < 2) return null;
+  const step = Math.max(
+    1,
+    Math.ceil((c.length - 1) / (TRAFFIC_LINE_POINTS - 1)),
+  );
+  const out = [];
+  for (let i = 0; i < c.length; i += step)
+    if (Number.isFinite(c[i]?.[0]) && Number.isFinite(c[i]?.[1]))
+      out.push([roundCoord(c[i][0]), roundCoord(c[i][1])]);
+  const last = c[c.length - 1];
+  if (Number.isFinite(last?.[0]) && out.at(-1)?.[0] !== roundCoord(last[0]))
+    out.push([roundCoord(last[0]), roundCoord(last[1])]);
+  return out.length > 1 ? out : null;
+};
+export function trafficKind(type, text) {
+  const t = String(text || "");
+  if (
+    /ACCIDENT/i.test(type || "") ||
+    /onnettomuu|kolari|accident|collision/i.test(t)
+  )
+    return "accident";
+  if (
+    /(tie|tiet|tieosuus|silta|tunneli|ramppi)\s+(on\s+)?(suljettu|suljetaan)|road\s+(is\s+)?closed|closed\s+to\s+traffic|tukossa|blocked/i.test(
+      t,
+    )
+  )
+    return "closure";
+  if (
+    /UNCONFIRMED/i.test(type || "") ||
+    /vaara|hazard|eläin|elain|animal|poro|hirvi|moose|reindeer|esine|object|liukas|slippery|tulva|flood|kaatunut|fallen/i.test(
+      t,
+    )
+  )
+    return "hazard";
+  return "disruption";
+}
+// One upstream GeoJSON feature -> compact item, or null when it is not worth
+// showing (ended, withdrawn, far in the future, no position).
+export function trafficItem(feature, lang = "fi", now = Date.now()) {
+  const p = feature?.properties || {};
+  const type = String(p.trafficAnnouncementType || "");
+  if (/^(ENDED|RETRACTED)$/i.test(type)) return null;
+  const all = Array.isArray(p.announcements) ? p.announcements : [];
+  const want = String(lang).toLowerCase() === "en" ? "EN" : "FI";
+  const a =
+    all.find((x) => String(x?.language || "").toUpperCase() === want) ||
+    all.find((x) => String(x?.language || "").toUpperCase() === "FI") ||
+    all[0];
+  if (!a) return null;
+  const start = Date.parse(a.timeAndDuration?.startTime || ""),
+    end = Date.parse(a.timeAndDuration?.endTime || "");
+  if (Number.isFinite(end) && end < now) return null;
+  if (Number.isFinite(start) && start > now + TRAFFIC_START_AHEAD_MS)
+    return null;
+  const at = firstNumbers(feature?.geometry?.coordinates);
+  if (!at) return null;
+  const features = (Array.isArray(a.features) ? a.features : [])
+    .map((f) => f?.name)
+    .filter(Boolean);
+  const title = String(a.title || "").slice(0, 160),
+    place = String(a.location?.description || "").slice(0, 160),
+    comment = String(a.comment || "").slice(0, 300);
+  return {
+    id: String(p.situationId || ""),
+    kind: trafficKind(type, [title, place, comment, ...features].join(" ")),
+    title,
+    place,
+    text: [features.join(", "), comment]
+      .filter(Boolean)
+      .join(". ")
+      .slice(0, 300),
+    start: Number.isFinite(start) ? new Date(start).toISOString() : null,
+    end: Number.isFinite(end) ? new Date(end).toISOString() : null,
+    lon: roundCoord(at[0]),
+    lat: roundCoord(at[1]),
+    line: lineOf(feature.geometry),
+  };
+}
+export function trafficItems(data, lang = "fi", now = Date.now()) {
+  const features = Array.isArray(data?.features) ? data.features : [];
+  const items = [];
+  for (const f of features) {
+    const item = trafficItem(f, lang, now);
+    if (item?.id) items.push(item);
+    if (items.length >= TRAFFIC_MAX_ITEMS) break;
+  }
+  return items;
+}
+async function trafficMessages(url, origin) {
+  const lang = url.searchParams.get("lang") === "en" ? "en" : "fi";
+  let upstream;
+  try {
+    upstream = await fetch(TRAFFIC_URL, {
+      headers: {
+        Accept: "application/json",
+        "Digitraffic-User": "Kafferacer/route.planroute.fi",
+      },
+      cf: { cacheTtl: 60, cacheEverything: true },
+    });
+  } catch {
+    return json(
+      502,
+      { error: { message: "Traffic messages unavailable." } },
+      origin,
+    );
+  }
+  if (!upstream.ok)
+    return json(
+      502,
+      { error: { message: "Traffic messages unavailable." } },
+      origin,
+    );
+  let data;
+  try {
+    data = await upstream.json();
+  } catch {
+    return json(
+      502,
+      { error: { message: "Traffic messages unreadable." } },
+      origin,
+    );
+  }
+  const res = json(
+    200,
+    { updated: new Date().toISOString(), items: trafficItems(data, lang) },
+    origin,
+  );
+  res.headers.set("Cache-Control", "public, max-age=30");
+  return res;
+}
+
 async function speedCameras(request, origin) {
   const { points, body, error } = await readPoints(request, origin);
   if (error) return error;
@@ -705,6 +859,8 @@ export default {
       return maxSpeed(request, origin);
     if (request.method === "POST" && url.pathname === "/cameras")
       return speedCameras(request, origin);
+    if (request.method === "GET" && url.pathname === "/traffic")
+      return trafficMessages(url, origin);
 
     if (
       request.method === "POST" &&

@@ -81,6 +81,14 @@ import { $, esc, notify } from "./dom.js";
 import { createZoomMemory } from "./zoom.js";
 import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
+import {
+  TRAFFIC_KEY,
+  createTrafficMessages,
+  placeTrafficOnRoute,
+  trafficAlerts,
+  trafficBoxText,
+  trafficSpeech,
+} from "./traffic.js";
 import { createGroupRide } from "./group.js";
 import { createVoiceChat } from "./voice.js";
 import { initInstallPrompt, isStandalone } from "./install.js";
@@ -267,6 +275,7 @@ const view3d = createView3D({
     },
     onClick: (latlng) => map.fire("click", { latlng }),
     onStationClick: (id) => fuel.ask(fuel.get(id)),
+    onTrafficClick: (id) => traffic.show(id),
     onUserDrag: () => map.fire("dragstart"),
     onStopMove: (i, lat, lng) => moveStop(i, { lat, lng }),
     onStopSelect: (on) => setStopEditing(on),
@@ -1519,10 +1528,7 @@ async function buildRoute({
 // ---- Offline map: save the map along a planned route, ride without signal ----
 const offlineTileUrl = (z, x, y) => `${ORS_PROXY}/tiles/${z}/${x}/${y}.png`;
 const offlineStreetTileUrl = (z, x, y) =>
-  BASE_MAPS.street.url
-    .replace("{z}", z)
-    .replace("{x}", x)
-    .replace("{y}", y);
+  BASE_MAPS.street.url.replace("{z}", z).replace("{x}", x).replace("{y}", y);
 let savedRoute = null; // last saved/loaded route; used when routing is unreachable
 let offlineJob = null; // AbortController while a download runs
 const sameRoute = (a, b) =>
@@ -2303,6 +2309,65 @@ const fuel = createFuelStations({
   },
 });
 
+// Traffic messages (Digitraffic): markers, and warnings for the ones on the route.
+let trafficPlaced = [],
+  trafficFired = new Map();
+const traffic = createTrafficMessages({
+  map,
+  view3d,
+  getLang: () => speech.lang,
+  notify: (m) => notify(m),
+  onItems: () => placeTrafficOnRoute_(),
+});
+function placeTrafficOnRoute_() {
+  const coords = routeData?.features?.[0]?.geometry?.coordinates;
+  trafficPlaced =
+    navActive && coords && traffic.items.length
+      ? placeTrafficOnRoute(traffic.items, coords, routeCumulative)
+      : [];
+  if (!trafficPlaced.length) hideTrafficBox();
+}
+function hideTrafficBox() {
+  const box = $("#trafficBox");
+  if (box) box.hidden = true;
+}
+function updateTrafficWarnings(along) {
+  if (!trafficPlaced.length || along == null) return hideTrafficBox();
+  const { events, active } = trafficAlerts(
+    trafficPlaced,
+    along,
+    trafficFired,
+    speech.rally,
+  );
+  for (const e of events)
+    speech.speak(trafficSpeech(e.item, speech.lang, e.remaining));
+  const box = $("#trafficBox"),
+    text = $("#trafficText");
+  if (!box || !text) return;
+  box.hidden = !active;
+  if (active)
+    text.textContent = trafficBoxText(
+      active.item,
+      speech.lang,
+      active.remaining,
+    );
+}
+{
+  const el = $("#trafficMessages");
+  let saved = true; // on unless the rider turned it off
+  try {
+    saved = localStorage.getItem(TRAFFIC_KEY) !== "off";
+  } catch {}
+  el.checked = saved;
+  traffic.setEnabled(saved);
+  el.addEventListener("change", () => {
+    try {
+      localStorage.setItem(TRAFFIC_KEY, el.checked ? "on" : "off");
+    } catch {}
+    traffic.setEnabled(el.checked);
+  });
+}
+
 // Group ride: riders of the same group see each other on the map.
 let intercomNote = "",
   groupNote = "";
@@ -2917,6 +2982,7 @@ function onNavPosition(pos) {
     inFinland(markerCoordinate[1], markerCoordinate[0]),
   );
   updateCameraWarnings(offRouteActive ? null : along);
+  updateTrafficWarnings(offRouteActive ? null : along);
   updatePaceNotes(offRouteActive ? null : along, pos.coords.speed);
   const routeLength = routeCumulative[routeCumulative.length - 1] || 0;
   showDistanceLeft(arrived ? 0 : routeLength - along, routeLength);
@@ -3085,6 +3151,8 @@ function prepareNavProgress() {
   arrived = false;
   const coords = routeData.features[0].geometry.coordinates;
   routeCumulative = buildCumulative(coords);
+  trafficFired = new Map();
+  placeTrafficOnRoute_();
   annotateStepEnds(navSteps, routeCumulative);
   paceList = mergeTurnPaceNotes(
     paceNotes(coords, routeCumulative, speech.lang),
@@ -3154,6 +3222,8 @@ function stopNavigation(showToast = true, keepFullscreen = false) {
   navActive = false;
   lockRotation(false);
   hideCameraBox();
+  trafficPlaced = [];
+  hideTrafficBox();
   navStarting = false;
   arrived = false;
   rerouting = false;

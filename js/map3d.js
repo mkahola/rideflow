@@ -141,6 +141,8 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     camMarkers = [],
     stations = [],
     stationMarkers = [],
+    traffic = [],
+    trafficMarkers = [],
     riders = [],
     riderPins = [],
     riderMarker = null,
@@ -187,11 +189,13 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     stopMarkers.forEach((m) => m.remove());
     camMarkers.forEach((m) => m.remove());
     stationMarkers.forEach((m) => m.remove());
+    trafficMarkers.forEach((m) => m.remove());
     riderPins.forEach((m) => m.remove());
     riderMarker?.remove();
     stopMarkers = [];
     camMarkers = [];
     stationMarkers = [];
+    trafficMarkers = [];
     riderPins = [];
     riderMarker = null;
   }
@@ -253,6 +257,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       renderStops();
       renderCameras();
       renderStations();
+      renderTraffic();
       resolve?.(true);
     }
   }
@@ -512,6 +517,31 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     }
   }
 
+  function renderTraffic() {
+    trafficMarkers.forEach((m) => m.remove());
+    trafficMarkers = [];
+    if (!ml || !ready) return;
+    for (const c of traffic) {
+      const el = document.createElement("div");
+      el.className = "traffic-pin cam3d";
+      el.title = c.title || "Traffic message";
+      el.innerHTML = c.html || "";
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        hooks.onTrafficClick?.(c.id);
+      });
+      trafficMarkers.push(
+        new gl.Marker({
+          element: el,
+          pitchAlignment: "viewport",
+          rotationAlignment: "viewport",
+        })
+          .setLngLat([c.lon, c.lat])
+          .addTo(ml),
+      );
+    }
+  }
+
   // Group ride riders: a circle with the nickname at 10 o'clock.
   function renderRiders() {
     riderPins.forEach((m) => m.remove());
@@ -616,6 +646,11 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     setCameras(list) {
       cams = list || [];
       renderCameras();
+    },
+    // Traffic messages: [{ id, lat, lon, title, html }]
+    setTraffic(list) {
+      traffic = list || [];
+      renderTraffic();
     },
     // Group ride riders: [{ id, lat, lon, html, stale }]
     setRiders(list) {

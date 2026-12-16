@@ -162,6 +162,19 @@ URL. The unit tests run it against a fake network (`tests/try-speedlimits.test.j
   (`visibleMapSize()`). Default navigation zoom is `navMinZoom()` (per base map) and the zoom
   change near turns is `TURN_ZOOM_DELTA` (3 = three levels closer, capped at zoom 19; 0 = none).
 
+## Traffic messages
+
+Accidents, road closures, hazards and disruptions come from Fintraffic's
+Digitraffic (`GET /traffic` in the Worker, which fetches the national list,
+keeps it for 60 s and returns a compact version; no location is sent). They are
+drawn as coloured pins (tap for details) and refreshed every minute. While
+navigating, messages on the route are announced 3 km and 1 km ahead (voice and a
+box under the camera box); plain disruptions such as roadworks are only shown in
+the box, and rally modes speak only accidents and closures. The menu switch
+"Traffic messages" turns it all off. Digitraffic covers the state road network
+only and has no police checks. The upstream URL is `TRAFFIC_URL` in
+`worker/ors-proxy.js`; the Worker must be redeployed.
+
 ## Speed cameras
 
 Fixed speed cameras (OpenStreetMap `highway=speed_camera` / `enforcement=maxspeed`)
