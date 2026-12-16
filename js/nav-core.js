@@ -1251,6 +1251,21 @@ export function fuelFromOverpass(data) {
 // Corners are read from the route geometry: "Left 4 tightens into right 2".
 // Grades follow the rally scale: hairpin, then 1 (very tight) to 5 (fast);
 // anything gentler than 5 is not called.
+// Finnish rally notes use a finer scale for the gentle corners (index into
+// PACE_FI.grades): 0 serpo ... 4 eri as the numeric grades 0-4, then
+// 5 helppo miinus (110-130 m radius), 6 helppo (130-150), 7 helppo plus
+// (150-170), 8 täys miinus (170-210), 9 täys (210 m and more).
+export function paceGradeFi(radiusM, angleDeg = 0) {
+  const g = paceGrade(radiusM, angleDeg);
+  if (g <= 4) return g;
+  if (radiusM < 130) return 5;
+  if (radiusM < 150) return 6;
+  if (radiusM < 170) return 7;
+  if (radiusM < 210) return 8;
+  return 9;
+}
+// The same for a numeric (English) grade, when only that is known.
+const PACE_GRADE_TO_FI = [0, 1, 2, 3, 4, 6, 9];
 const PACE_STEP_M = 10,
   PACE_MIN_TURN_DEG = 2.3, // per 10 m, i.e. a radius under ~250 m
   PACE_MIN_ANGLE_DEG = 25,
@@ -1341,6 +1356,7 @@ export function paceNotes(coords, cumulative, lang = "en") {
     const part = {
       dir: c.sign < 0 ? "left" : "right",
       grade: paceGrade(radius, c.angle),
+      fi: paceGradeFi(radius, c.angle),
       mods,
     };
     return {
@@ -1390,7 +1406,18 @@ const PACE_FI = {
   right: "oikee",
   // Curve classes as on vauhtimurot.blogspot.com/p/rallinuotit.html, from the
   // tightest (grade 0) to the gentlest: Täys, Helppo, Eri, Koo, Nopee, Hidas, Serpo.
-  grades: ["serpo", "hidas", "nopee", "koo", "eri", "helppo miinus", "helppo", "helppo plus", "täys miinus", "täys"],
+  grades: [
+    "serpo",
+    "hidas",
+    "nopee",
+    "koo",
+    "eri",
+    "helppo miinus",
+    "helppo",
+    "helppo plus",
+    "täys miinus",
+    "täys",
+  ],
   tightens: "kirraa",
   tightensHard: "kirraa pirusti",
   opens: "aukee",
@@ -1412,17 +1439,18 @@ export function paceNoteText(note, distance, lang = "en") {
           ...p.mods.map(w),
         ].join(" ");
       const length = p.mods.includes("long") ? "pitkä " : "",
-        modifiers = p.mods.filter((mod) => mod !== "long").map(w);
-      return [
-        `${length}${w(p.dir)} ${PACE_FI.grades[p.grade] || PACE_FI.grades[6]}`,
-        ...modifiers,
-      ].join(" ");
+        modifiers = p.mods.filter((mod) => mod !== "long").map(w),
+        word = PACE_FI.grades[p.fi ?? p.grade] || PACE_FI.grades[9];
+      return [`${length}${w(p.dir)} ${word}`, ...modifiers].join(" ");
     };
   const d =
     distance >= 100
       ? Math.round(distance / 50) * 50
       : Math.round(distance / 10) * 10;
-  return `${d}, ${note.parts.map(part).join(`, ${w("into")} `)}`;
+  const body = note.parts.map(part).join(`, ${w("into")} `);
+  // Finnish: the bend first, then how far: "Vasen täys miinus 100".
+  if (fi) return `${body[0].toUpperCase()}${body.slice(1)} ${d}`;
+  return `${d}, ${body}`;
 }
 
 export const PACE_LEAD_S = 7,
@@ -1526,7 +1554,7 @@ export function mergeTurnPaceNotes(notes, steps, coords, cumulative) {
       dir: part.dir,
       grade: part.grade,
       mods: [],
-      parts: [{ ...part, mods: [] }],
+      parts: [{ ...part, fi: PACE_GRADE_TO_FI[part.grade] ?? 9, mods: [] }],
     });
   }
   return merged.sort((a, b) => a.at - b.at);

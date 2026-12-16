@@ -934,7 +934,7 @@ test("rally pace notes: corners, grades, chaining, calling", () => {
   assert.equal(paceNoteText(notes[0], 183), "200, right 2, into left hairpin");
   assert.equal(
     paceNoteText(notes[0], 80, "fi"),
-    "80, oikee nopee, heti vasen serpo",
+    "Oikee nopee, heti vasen serpo 80",
   );
   assert.equal(paceGrade(500), 6);
   // Straight road: nothing to call.
@@ -1132,7 +1132,7 @@ test("rally notes: every kind of turn and roundabout maneuver is called", () => 
     coords,
     cum,
   );
-  assert.equal(paceNoteText(fi[0], 100, "fi"), "100, liikenneympyrä suoraan");
+  assert.equal(paceNoteText(fi[0], 100, "fi"), "Liikenneympyrä suoraan 100");
   assert.deepEqual(call(6), [], "straight on and arrival are not bends");
   assert.deepEqual(call(10), []);
 });
@@ -1325,12 +1325,25 @@ test("Finnish rally words follow vauhtimurot.blogspot.com/p/rallinuotit.html", (
   const say = (n) => paceNoteText(n, 100, "fi");
   // Täys, Helppo, Eri, Koo, Nopee, Hidas, Serpo: gentlest to tightest
   assert.deepEqual(
-    [9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map((g) => say(note(g)).replace("100, oikee ", "")),
-    ["täys", "täys miinus", "helppo plus" ,"helppo", "helppo miinus", "eri", "koo", "nopee", "hidas", "serpo"],
+    [9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map((g) =>
+      say(note(g)).replace(/^Oikee | 100$/g, ""),
+    ),
+    [
+      "täys",
+      "täys miinus",
+      "helppo plus",
+      "helppo",
+      "helppo miinus",
+      "eri",
+      "koo",
+      "nopee",
+      "hidas",
+      "serpo",
+    ],
   );
-  assert.equal(say(note(2, ["tightens"])), "100, oikee nopee kirraa");
-  assert.equal(say(note(2, ["opens"], "left")), "100, vasen nopee aukee");
-  assert.equal(say(note(2, ["long"], "left")), "100, pitkä vasen nopee");
+  assert.equal(say(note(2, ["tightens"])), "Oikee nopee kirraa 100");
+  assert.equal(say(note(2, ["opens"], "left")), "Vasen nopee aukee 100");
+  assert.equal(say(note(2, ["long"], "left")), "Pitkä vasen nopee 100");
 });
 
 test("Finnish straight prompt: only on straights over 1 km, only at 80 km/h or more", () => {
@@ -1497,15 +1510,15 @@ test("Finnish rally: a corner that tightens hard is 'kirraa pirusti', a milder o
   });
   assert.equal(
     paceNoteText(note(["tightensHard"]), 100, "fi"),
-    "100, oikee nopee kirraa pirusti",
+    "Oikee nopee kirraa pirusti 100",
   );
   assert.equal(
     paceNoteText(note(["tightens"]), 100, "fi"),
-    "100, oikee nopee kirraa",
+    "Oikee nopee kirraa 100",
   );
   assert.equal(
     paceNoteText(note(["long", "tightensHard"]), 100, "fi"),
-    "100, pitkä oikee nopee kirraa pirusti",
+    "Pitkä oikee nopee kirraa pirusti 100",
   );
   // English has one word for both
   assert.equal(
@@ -1549,4 +1562,113 @@ test("pace notes: the corner's radius at its end decides 'tightens' or 'tightens
   assert.ok(mild.includes("tightens"), `mild: ${mild}`);
   assert.ok(!mild.includes("tightensHard"));
   assert.ok(!steady.some((m) => m.startsWith("tightens")), `steady: ${steady}`);
+});
+
+test("Finnish rally: the bend first, then the distance; English keeps the distance first", () => {
+  const turn = (parts) => ({ kind: "turn", parts });
+  const left = { dir: "left", grade: 9, mods: [] };
+  assert.equal(
+    paceNoteText(turn([{ ...left, grade: 8 }]), 100, "fi"),
+    "Vasen täys miinus 100",
+  );
+  assert.equal(paceNoteText(turn([left]), 100, "fi"), "Vasen täys 100");
+  assert.equal(paceNoteText(turn([left]), 80, "fi"), "Vasen täys 80");
+  assert.equal(
+    paceNoteText(turn([left]), 183, "fi"),
+    "Vasen täys 200",
+    "rounded to 50 m",
+  );
+  assert.equal(
+    paceNoteText(
+      turn([
+        { dir: "left", grade: 2, mods: [] },
+        { dir: "right", grade: 0, mods: [] },
+      ]),
+      150,
+      "fi",
+    ),
+    "Vasen nopee, heti oikee serpo 150",
+  );
+  assert.equal(
+    paceNoteText(turn([{ dir: "left", grade: 2, mods: [] }]), 100, "en"),
+    "100, left 2",
+  );
+});
+
+test("Finnish rally bend words by radius: serpo ... täys, in steps of the radius", async () => {
+  const { paceGradeFi, paceGrade } = await import("../js/nav-core.js");
+  const word = (r, angle = 60) =>
+    paceNoteText(
+      {
+        kind: "turn",
+        parts: [
+          {
+            dir: "left",
+            grade: paceGrade(r, angle),
+            fi: paceGradeFi(r, angle),
+            mods: [],
+          },
+        ],
+      },
+      100,
+      "fi",
+    ).replace(/^Vasen | 100$/g, "");
+  assert.deepEqual(
+    [
+      [10, 150], // hairpin
+      [10],
+      [20],
+      [40],
+      [60],
+      [100],
+      [115],
+      [135],
+      [160],
+      [180],
+      [240],
+    ].map(([r, a]) => word(r, a)),
+    [
+      "serpo",
+      "serpo",
+      "hidas",
+      "nopee",
+      "koo",
+      "eri",
+      "helppo miinus",
+      "helppo",
+      "helppo plus",
+      "täys miinus",
+      "täys",
+    ],
+  );
+  // the numeric (English) scale is unchanged
+  assert.deepEqual(
+    [115, 135, 160, 180, 240].map((r) => paceGrade(r)),
+    [5, 5, 5, 6, 6],
+  );
+});
+
+test("Finnish rally: bends from a route carry the fine grade", () => {
+  // a long gentle bend, radius about 190 m
+  const c = [[24, 60]];
+  let lat = 60,
+    lon = 24,
+    h = 0;
+  const a = 111320,
+    b = 111320 * Math.cos((60 * Math.PI) / 180);
+  const go = (n, r) => {
+    for (let i = 0; i < n; i++) {
+      h += r;
+      lat += (10 * Math.cos((h * Math.PI) / 180)) / a;
+      lon += (10 * Math.sin((h * Math.PI) / 180)) / b;
+      c.push([lon, lat]);
+    }
+  };
+  go(40, 0);
+  go(30, 3); // 3 degrees per 10 m = radius 191 m
+  go(60, 0);
+  const notes = paceNotes(c, buildCumulative(c), "fi");
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].parts[0].fi, 8);
+  assert.match(paceNoteText(notes[0], 100, "fi"), /^Pitkä oikee täys miinus/);
 });

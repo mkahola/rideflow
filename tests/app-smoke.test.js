@@ -620,10 +620,12 @@ for (const lang of ["en-rally", "fi-rally"])
       spoken.some((t) => /off route|reitiltä|reitin/i.test(t)),
       `the off route warning is spoken: ${spoken.join(" | ")}`,
     );
-    // Pace notes read "<distance>, <direction> <grade>"; the warnings are the
-    // camera warnings, off route and the missing signal.
+    // Pace notes read "<distance>, <direction> <grade>" (Finnish: "<bend> <distance>",
+    // e.g. "Oikee nopee 70"); the warnings are the camera warnings, off route and
+    // the missing signal.
     const allowed = (t) =>
       /^\d+, /.test(t) ||
+      /^[A-ZÅÄÖ][^.!?]* \d+$/.test(t) ||
       /camera|kamera/i.test(t) ||
       /off route|reitiltä|reitin/i.test(t);
     const stray = spoken.filter((t) => !allowed(t));
