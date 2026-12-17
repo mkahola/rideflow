@@ -1865,3 +1865,433 @@ body.navigation-active .mutebtn {
   padding: 0;
   accent-color: var(--green);
 }
+
+/* ---- Glove-friendly menu ----------------------------------------------------
+   Every control in the menu is at least 60 px high with 17 px text, switches
+   replace tick boxes, the choices are big buttons (js/segmented.js), and
+   Navigate stays at the bottom of the menu whatever the scroll position. */
+:root {
+  --tap: 60px;
+  --on: #4f8f1d; /* switch / selection colour with good contrast on white */
+}
+.sidebar {
+  width: min(450px, calc(100vw - 16px));
+  left: 8px;
+  max-height: calc(100% - 76px);
+  padding: 16px 14px 0;
+  scroll-padding-bottom: 90px;
+}
+.sidebar .brandmark {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+}
+.sidebar .brandmark img {
+  width: 52px;
+  height: 52px;
+}
+.sidebar .brand {
+  margin: 0 0 14px;
+}
+.sidebar .wordmark {
+  font-size: 22px;
+}
+.sidebar .live {
+  font-size: 13px;
+}
+.sidebar .title {
+  font-size: 22px;
+  margin: 4px 0 12px;
+}
+.sidebar .subtitle {
+  display: none;
+}
+.sidebar .eyebrow,
+.sidebar .count {
+  font-size: 13px;
+  letter-spacing: 1.2px;
+}
+.sidebar .sectionhead {
+  margin: 4px 0 10px;
+}
+
+/* Route stops */
+.sidebar .stoplist {
+  gap: 10px;
+}
+.sidebar .stoplist:before {
+  display: none;
+}
+.sidebar .stop {
+  min-height: var(--tap);
+  padding: 8px 6px 8px 16px;
+  gap: 14px;
+  border-radius: 14px;
+}
+.sidebar .pin {
+  width: 14px;
+  height: 14px;
+}
+.sidebar .stopname {
+  font-size: 17px;
+}
+.sidebar .stopmeta {
+  font-size: 13px;
+  margin-top: 3px;
+}
+.sidebar .remove {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  font-size: 32px;
+  line-height: 1;
+  color: #8a3a32;
+}
+
+/* Text fields and their buttons */
+.sidebar .addrow {
+  gap: 10px;
+  margin: 12px 0 18px;
+}
+.sidebar .inputwrap {
+  height: var(--tap);
+  padding: 0 14px;
+  gap: 10px;
+  border-radius: 14px;
+  border-width: 2px;
+}
+.sidebar .inputwrap svg {
+  width: 22px;
+}
+.sidebar .inputwrap input {
+  font: 600 17px "DM Sans";
+  cursor: text;
+}
+.sidebar .squarebtn {
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: 14px;
+  border-width: 2px;
+  font-size: 34px;
+  background: var(--green);
+  color: #17201b;
+}
+.sidebar .suggestions {
+  right: 70px;
+  max-height: 340px;
+  border-radius: 14px;
+}
+.sidebar .startaddressrow .suggestions {
+  right: 0;
+}
+.sidebar .suggestion {
+  min-height: var(--tap);
+  justify-content: center;
+  padding: 10px 14px;
+  border-radius: 10px;
+}
+.sidebar .suggestionname {
+  font-size: 17px;
+}
+.sidebar .suggestiondetail,
+.sidebar .suggestion-note {
+  font-size: 14px;
+}
+
+/* Choices: one tap each */
+.sidebar .startselector {
+  display: block;
+  margin: 18px 0 8px;
+  font: 700 13px "DM Mono";
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.sidebar .startselector label {
+  display: block;
+  margin-bottom: 8px;
+}
+.sidebar select,
+.sidebar .startselector select,
+.sidebar .routeopts select {
+  width: 100%;
+  max-width: none;
+  min-height: var(--tap);
+  padding: 0 14px;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  font: 700 17px "DM Sans";
+  color: var(--ink);
+  background: var(--panel);
+}
+.sidebar select.seg-source {
+  display: none;
+}
+.seg {
+  display: grid;
+  grid-template-columns: repeat(var(--seg-cols, 2), 1fr);
+  gap: 10px;
+}
+.segbtn {
+  min-height: var(--tap);
+  padding: 8px 10px;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 700 17px/1.15 "DM Sans";
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+}
+.segbtn.on {
+  background: var(--green);
+  border-color: var(--on);
+  color: #17201b;
+  box-shadow: inset 0 0 0 1px var(--on);
+}
+.segbtn.on:before {
+  content: "✓";
+  font-weight: 800;
+  color: var(--on);
+}
+
+/* Switches instead of tick boxes: the whole row is the target */
+.sidebar .routeopts {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin: 18px 0 8px;
+  gap: 10px;
+  min-width: 0;
+}
+.sidebar .routeopts legend {
+  float: left;
+  width: 100%;
+  padding: 0 0 8px;
+  margin: 0;
+  font: 700 13px "DM Mono";
+}
+.sidebar .routeopts legend + * {
+  clear: both;
+}
+.sidebar .routeopts label:not(.mapselect),
+.sidebar .groupbox .intercomopt {
+  min-height: var(--tap);
+  margin: 0;
+  padding: 8px 14px 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 700 17px/1.2 "DM Sans";
+  cursor: pointer;
+}
+.sidebar .routeopts .mapselect {
+  display: grid;
+  gap: 8px;
+  font: 700 13px "DM Mono";
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.sidebar .routeopts label:not(.mapselect) input,
+.sidebar .groupbox .intercomopt input {
+  order: 2;
+  flex: none;
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 60px;
+  height: 36px;
+  margin: 0;
+  border-radius: 18px;
+  background: #b9c0b8;
+  transition: background 0.15s;
+  cursor: pointer;
+}
+.sidebar .routeopts label:not(.mapselect) input:after,
+.sidebar .groupbox .intercomopt input:after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s;
+}
+.sidebar .routeopts label:not(.mapselect) input:checked,
+.sidebar .groupbox .intercomopt input:checked {
+  background: var(--on);
+}
+.sidebar .routeopts label:not(.mapselect) input:checked:after,
+.sidebar .groupbox .intercomopt input:checked:after {
+  transform: translateX(24px);
+}
+.sidebar .routeopts label:has(input:checked):not(.mapselect),
+.sidebar .groupbox .intercomopt:has(input:checked) {
+  border-color: var(--on);
+}
+
+/* Group ride */
+.sidebar .groupbox {
+  margin: 18px 0 8px;
+  font: 700 13px "DM Mono";
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+}
+.sidebar .groupbox .grouprow {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+.sidebar .groupbox input[type="text"],
+.sidebar .groupbox input:not([type]) {
+  min-height: var(--tap);
+  padding: 0 14px;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  font: 600 17px "DM Sans";
+  letter-spacing: 0;
+  text-transform: none;
+}
+.sidebar .groupbox button {
+  min-height: var(--tap);
+  border-radius: 14px;
+  font: 800 18px "DM Sans";
+  letter-spacing: 0;
+  text-transform: none;
+  color: #17201b;
+}
+.sidebar .groupbox .intercomopt {
+  margin-top: 10px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sidebar .groupstatus {
+  margin-top: 8px;
+  min-height: 0;
+  font: 600 14px "DM Sans";
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
+/* Offline maps, GPX */
+.sidebar .offlinenote {
+  font-size: 14px;
+  line-height: 1.4;
+}
+.sidebar .offlinebar {
+  height: 10px;
+  border-radius: 5px;
+}
+.sidebar .offlinebtns {
+  flex-direction: column;
+  gap: 10px;
+}
+.sidebar .offlinebtns .btn[hidden] {
+  display: none;
+}
+.sidebar .btn,
+.sidebar .offlinebtns .btn {
+  height: auto;
+  min-height: var(--tap);
+  padding: 8px 12px;
+  border-width: 2px;
+  border-radius: 14px;
+  font: 700 17px/1.2 "DM Sans";
+  gap: 10px;
+}
+.sidebar .btn svg {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+.sidebar .actions {
+  gap: 10px;
+  margin-top: 18px;
+}
+
+/* Navigate stays within reach at the bottom of the menu */
+.sidebar .navigatebtn {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  height: 76px;
+  margin: 14px 0 0;
+  border-radius: 18px;
+  background: var(--green);
+  color: #17201b;
+  font: 800 22px "DM Sans";
+  letter-spacing: 0.3px;
+  gap: 12px;
+  box-shadow:
+    0 0 0 6px var(--panel),
+    0 -10px 18px 6px var(--panel);
+}
+.sidebar .navigatebtn span {
+  font-size: 26px !important;
+}
+.sidebar .navigatebtn:hover,
+.dark .sidebar .navigatebtn {
+  background: var(--green);
+  color: #17201b;
+}
+.sidebar .stat .statval {
+  font-size: 22px;
+}
+
+/* Feedback and focus */
+.sidebar button:active,
+.sidebar .routeopts label:active,
+.sidebar .intercomopt:active {
+  transform: scale(0.98);
+  filter: brightness(0.93);
+}
+.sidebar button:focus-visible,
+.sidebar input:focus-visible,
+.sidebar select:focus-visible,
+.sidebar label:focus-within {
+  outline: 3px solid var(--on);
+  outline-offset: 2px;
+}
+@media (max-width: 520px) {
+  .sidebar {
+    left: 6px;
+    width: calc(100vw - 12px);
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .sidebar .actions {
+    grid-template-columns: 1fr;
+  }
+}
+.sidebar .routeopts .mapselect {
+  display: block;
+}
+.sidebar .routeopts .mapselect > span {
+  /* the MAP heading already says it; keep the text for screen readers */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.sidebar .seg {
+  width: 100%;
+}
