@@ -38,12 +38,10 @@ import {
   formatClock,
   speedQueryChunks,
   routeFromGpxTrack,
-  stepIcon,
   turnInstruction,
   formatKmLeft,
   rankPlaces,
   dedupePlaces,
-  cleanInstruction,
 } from "./nav-core.js";
 import {
   OFFLINE_CACHE,
@@ -547,9 +545,6 @@ function clearRoute(preserveNavigation = false) {
   $("#distance").textContent = "—";
   $("#duration").textContent = "—";
   $("#turns").textContent = "—";
-  $("#steps").innerHTML =
-    '<div style="font-size:10px;color:var(--muted);padding:12px 2px">Your turn-by-turn directions will appear here.</div>';
-  $("#stepBadge").textContent = "Add a waypoint to build a route";
 }
 // While a waypoint is selected for moving or removing (popup open, or being
 // dragged) the live location stands still, so the map does not shift under the
@@ -708,11 +703,9 @@ function scheduleRouteBuild({ fit = true } = {}) {
     return;
   }
   if (startMode === "address" && !startLocationLocked) {
-    $("#stepBadge").textContent = "Enter a starting address";
     $("#navigateBtn").disabled = true;
     return;
   }
-  $("#stepBadge").textContent = "Calculating route…";
   $("#navigateBtn").disabled = true;
   routeBuildTimer = setTimeout(() => {
     routeBuildTimer = null;
@@ -1416,14 +1409,7 @@ function applyRoute(data, { fit = true } = {}) {
   const allSteps = (prop.segments || []).flatMap((x) => x.steps || []),
     steps = stops.some((s) => s.gpx) ? tidyGpxSteps(allSteps) : allSteps;
   $("#turns").textContent = steps.length;
-  $("#stepBadge").textContent = `${steps.length} DIRECTIONS`;
   navSteps = steps;
-  $("#steps").innerHTML = steps
-    .map(
-      (s, i) =>
-        `<div class="step" id="routeStep${i}"><span class="stepicon">${stepIcon(s.type)}</span><span class="steptext">${esc(cleanInstruction(s, speech.lang))}</span><span class="steptime">${s.distance >= 1 ? `${s.distance.toFixed(1)} km` : `${Math.round(s.distance * 1000)} m`}</span></div>`,
-    )
-    .join("");
   $("#mapstatus").textContent =
     `· ${stops.length} STOPS · ${dist.toFixed(0)} KM`;
   if (typeof offlineButtons === "function") offlineButtons();
@@ -3108,15 +3094,6 @@ function onNavPosition(pos) {
     const arrowRotation =
       (direction + (Number.isFinite(mapBearing) ? mapBearing : 0) + 360) % 360;
     arrowEl.style.transform = `rotate(${arrowRotation}deg)`;
-  }
-  const active = $("#routeStep" + navIndex);
-  if (active && !active.classList.contains("active")) {
-    document
-      .querySelectorAll(".step.active")
-      .forEach((el) => el.classList.remove("active"));
-    active.classList.add("active");
-    if (!$("#sidebar").classList.contains("menu-hidden"))
-      active.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
   const spokenTurnText = turnStep ? turnInstruction(turnStep, speech.lang) : "";
   $("#navArrow").textContent = turnStep ? getTurnArrow(turnStep.type) : "↑";

@@ -460,14 +460,6 @@ body {
 .wakebadge.failed {
   color: #ffd27a;
 }
-.step.active {
-  background: #f0f7df;
-  border-radius: 7px;
-  padding-left: 7px;
-}
-.dark .step.active {
-  background: #2b3826;
-}
 .divider {
   height: 1px;
   background: var(--line);
@@ -497,42 +489,6 @@ body {
   text-transform: uppercase;
   letter-spacing: 0.6px;
   margin-top: 3px;
-}
-.stepshead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.stepbadge {
-  font: 10px "DM Mono";
-  color: var(--muted);
-}
-.steps {
-  overflow: auto;
-  max-height: 142px;
-  margin-top: 9px;
-}
-.step {
-  display: flex;
-  gap: 9px;
-  align-items: flex-start;
-  padding: 7px 2px;
-  border-top: 1px solid var(--line);
-}
-.stepicon {
-  font-size: 13px;
-  width: 17px;
-  text-align: center;
-}
-.steptext {
-  font-size: 10px;
-  line-height: 1.4;
-  flex: 1;
-}
-.steptime {
-  font: 9px "DM Mono";
-  color: var(--muted);
-  white-space: nowrap;
 }
 .bottom {
   margin-top: auto;
@@ -867,9 +823,6 @@ body.navigation-active .mapbottom {
   }
   .subtitle {
     margin-bottom: 14px;
-  }
-  .steps {
-    max-height: 84px;
   }
   .bottom {
     padding-top: 10px;
