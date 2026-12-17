@@ -368,6 +368,7 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
     1,
     "taps are debounced into one route request",
   );
+  assert.equal(fetchCalls[0].preference, "fastest", "routes are the fastest");
   assert.equal(els["#stopCount"].textContent, "3 STOPS");
   assert.equal(String(els["#turns"].textContent), "3");
   assert.equal(

@@ -1343,6 +1343,9 @@ async function requestRoute(stopList) {
     language: speech.lang,
     units: "km",
     geometry_simplify: true,
+    // ORS defaults to "recommended", which can leave a main road such as
+    // Kehä II for a slightly shorter detour; ask for the fastest route.
+    preference: "fastest",
   };
   const avoid = avoidFeatures(routeOptions);
   if (avoid.length) body.options = { avoid_features: avoid };
