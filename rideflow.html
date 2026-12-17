@@ -143,6 +143,21 @@
             <option value="fi-rally">Suomi - ralli</option>
           </select>
         </div>
+        <fieldset class="routeopts">
+          <legend class="eyebrow">MAP</legend>
+          <label class="mapselect"
+            ><span>Base map</span
+            ><select id="baseMap">
+              <option value="street">Street map</option>
+              <option value="street3d">Street map 3D</option>
+              <option value="topo">Topographic (Maastokartta)</option>
+            </select></label
+          >
+          <label
+            ><input type="checkbox" id="trafficMessages" checked /> Traffic
+            messages (Digitraffic)</label
+          >
+        </fieldset>
         <div class="groupbox">
           <label for="groupId">Group ride</label>
           <div class="grouprow">
@@ -177,21 +192,6 @@
             ><input type="checkbox" id="avoidFerries" /> Avoid ferries</label
           >
         </fieldset>
-        <fieldset class="routeopts">
-          <legend class="eyebrow">MAP</legend>
-          <label class="mapselect"
-            ><span>Base map</span
-            ><select id="baseMap">
-              <option value="street">Street map</option>
-              <option value="street3d">Street map 3D</option>
-              <option value="topo">Topographic (Maastokartta)</option>
-            </select></label
-          >
-          <label
-            ><input type="checkbox" id="trafficMessages" checked /> Traffic
-            messages (Digitraffic)</label
-          >
-        </fieldset>
         <fieldset class="routeopts offline" id="offlineBox">
           <legend class="eyebrow">OFFLINE</legend>
           <p class="offlinenote" id="offlineInfo">
@@ -204,7 +204,13 @@
           <div class="offlinebtns">
             <button class="btn" id="offlineSave" type="button" disabled>
               Save maps for this route</button
-            ><button class="btn" id="offlineCancel" type="button" hidden disabled>
+            ><button
+              class="btn"
+              id="offlineCancel"
+              type="button"
+              hidden
+              disabled
+            >
               Cancel
             </button>
           </div>
