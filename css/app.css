@@ -2295,3 +2295,182 @@ body.navigation-active .mutebtn {
 .sidebar .seg {
   width: 100%;
 }
+
+/* ---- Main view, built to be read at a glance and hit with gloves ----------
+   Hierarchy while riding: 1) the next turn (distance first, then the road),
+   2) speed against the limit, 3) distance left. All map buttons are 52 px
+   like the zoom buttons. */
+:root {
+  --map-btn: 52px;
+  --box: 104px; /* speed and distance squares */
+}
+.maptop {
+  top: 12px;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+}
+.maptop .iconbtn {
+  width: var(--map-btn);
+  height: var(--map-btn);
+  border-radius: 14px;
+  border-width: 2px;
+  touch-action: manipulation;
+}
+.maptop .iconbtn svg {
+  width: 26px;
+  height: 26px;
+  stroke-width: 2.2;
+}
+.maptools,
+.loc-compass-stack {
+  gap: 10px;
+}
+.maptop .iconbtn:active,
+.compassbtn:active,
+.mutebtn:active {
+  transform: scale(0.94);
+}
+
+/* Turn banner: the distance is the headline */
+.navbanner {
+  top: 76px;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+  min-height: 96px;
+  padding: 12px 16px 12px 12px;
+  grid-template-columns: 80px minmax(0, 1fr) auto;
+  gap: 14px;
+  border-radius: 24px;
+  border: 2px solid #3a463d;
+  box-shadow: 0 10px 30px #00000066;
+}
+.navarrow {
+  width: 80px;
+  height: 80px;
+  border-radius: 20px;
+  font-size: 52px;
+  line-height: 1;
+}
+.navbanner > div:nth-child(2) {
+  display: flex;
+  flex-direction: column-reverse; /* distance above the road name */
+  min-width: 0;
+}
+.navdistance {
+  margin: 0 0 2px;
+  font: 800 34px/1.05 "DM Sans";
+  letter-spacing: -0.5px;
+  color: #c9f36b;
+  white-space: normal;
+}
+.navmain {
+  font-size: 22px;
+  line-height: 1.15;
+  font-weight: 700;
+  -webkit-line-clamp: 2;
+}
+.wakebadge {
+  font-size: 10px;
+}
+
+/* Warning boxes under the banner */
+.camerabox {
+  top: 210px;
+  gap: 14px;
+  padding: 10px 20px 10px 12px;
+  border-width: 4px;
+  font-size: 24px;
+}
+.camerabox img {
+  width: 40px;
+  height: 40px;
+}
+.camerabox.trafficbox {
+  top: 292px;
+}
+
+/* Instruments */
+.speedbadge {
+  left: max(12px, env(safe-area-inset-left, 0px));
+  bottom: calc(12px + var(--ui-bottom));
+  gap: 10px;
+}
+.speedcol {
+  gap: 10px;
+}
+.speed-square {
+  width: var(--box);
+  height: var(--box);
+  border-radius: 22px;
+  gap: 4px;
+  font-size: 50px;
+  letter-spacing: -1px;
+}
+.speed-square small {
+  font-size: 14px;
+}
+.dist-square span {
+  font-size: 38px;
+}
+.dist-square small.eta {
+  font-size: 15px;
+}
+.limit-sign {
+  width: 88px;
+  height: 88px;
+  border-width: 9px;
+  font-size: 38px;
+}
+.limit-sign.long {
+  font-size: 32px;
+}
+.limit-sign.fi.unknown {
+  border-width: 7px;
+}
+.mutebtn {
+  font-size: 30px;
+  border-radius: 14px;
+}
+
+/* Messages */
+.mapbottom {
+  left: calc(var(--box) + 28px);
+  bottom: calc(14px + var(--ui-bottom));
+}
+.hint {
+  padding: 14px 16px;
+  border-radius: 14px;
+  font: 600 14px "DM Sans";
+}
+.toast {
+  bottom: calc(150px + var(--ui-bottom));
+  max-width: calc(100vw - 32px);
+  padding: 14px 20px;
+  border-radius: 14px;
+  font: 700 17px/1.25 "DM Sans";
+  white-space: normal;
+  text-align: center;
+}
+
+@media (orientation: landscape) {
+  .navbanner {
+    top: auto;
+    bottom: 12px;
+    left: calc(var(--box) * 2 + 46px); /* clear of both squares */
+    right: 132px;
+    min-height: 96px;
+  }
+  .camerabox {
+    top: 12px;
+    left: 80px;
+  }
+  .camerabox.trafficbox {
+    top: 82px;
+  }
+  .toast {
+    bottom: calc(130px + var(--ui-bottom));
+  }
+}
+.mapbottom {
+  right: 76px; /* clear of the zoom buttons */
+}
