@@ -377,6 +377,7 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
     "map-tap waypoints keep scrolled viewport",
   );
 
+  assert.equal(els["#navigateBtn"].disabled, false, "a route can be ridden");
   els["#navigateBtn"].onclick();
   await sleep(200);
   assert.ok(body.classes.has("navigation-active"), "navigation started");
@@ -483,6 +484,16 @@ test("navigation: tap protection, voice prompts, reroute, arrival", async () => 
   els["#navigateBtn"].onclick();
   assert.ok(!body.classes.has("navigation-active"));
   assert.equal(els["#stopCount"].textContent, "1 STOPS", "waypoints cleared");
+  assert.equal(
+    els["#navigateBtn"].disabled,
+    true,
+    "nothing to navigate to: Navigate is off",
+  );
+  assert.equal(
+    els["#offlineSave"].disabled,
+    true,
+    "no route: nothing to save offline",
+  );
   assert.equal(els["#distance"].textContent, "—", "track cleared");
   click({ latlng: { lat: 60.002, lng: 24.04 } });
   await sleep(500);

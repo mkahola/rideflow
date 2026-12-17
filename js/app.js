@@ -427,7 +427,13 @@ function flagIcon(kind) {
     iconAnchor: [8, 30],
   });
 }
+// Navigate needs a route to ride: two or more points or an imported track
+// (while a ride is on, the same button stops it).
+function canNavigate() {
+  return navActive || navStarting || stops.length >= 2 || hasImportedGpxTrack();
+}
 function draw(fitMap = true) {
+  if (!canNavigate()) $("#navigateBtn").disabled = true;
   markers.forEach((m) => map.removeLayer(m));
   markers = [];
   const stops3d = [];
@@ -545,6 +551,7 @@ function clearRoute(preserveNavigation = false) {
   $("#distance").textContent = "—";
   $("#duration").textContent = "—";
   $("#turns").textContent = "—";
+  offlineButtons(); // nothing to save without a route
 }
 // While a waypoint is selected for moving or removing (popup open, or being
 // dragged) the live location stands still, so the map does not shift under the
@@ -699,7 +706,7 @@ function scheduleRouteBuild({ fit = true } = {}) {
   const serial = ++routeBuildSerial;
   clearRoute();
   if (stops.length < 2) {
-    $("#navigateBtn").disabled = false;
+    $("#navigateBtn").disabled = !canNavigate();
     return;
   }
   if (startMode === "address" && !startLocationLocked) {
@@ -1421,7 +1428,7 @@ async function buildRoute({
 } = {}) {
   clearRoute(startNavigation);
   if (stops.length < 2 && !hasImportedGpxTrack()) {
-    $("#navigateBtn").disabled = false;
+    $("#navigateBtn").disabled = !canNavigate();
     if (startNavigation) {
       navStarting = false;
       syncNavButton();
@@ -3289,7 +3296,7 @@ function endRide(showToast = true) {
     },
   ];
   draw(false);
-  $("#navigateBtn").disabled = false;
+  $("#navigateBtn").disabled = !canNavigate();
   $("#mapstatus").textContent = "· TAP MAP TO ADD A STOP";
   recentreOnFix = true;
   if (here) {
