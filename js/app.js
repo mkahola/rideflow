@@ -201,6 +201,7 @@ const map = L.map("map", {
   touchRotate: true,
   fadeAnimation: false,
 }).setView([60.2055, 24.6559], 12);
+map.attributionControl?.setPrefix(false);
 const compassButton = $("#compassBtn"),
   compassNeedle = $("#compassNeedle");
 function updateCompass() {
