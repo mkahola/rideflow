@@ -1769,11 +1769,23 @@ body.navigation-active .mutebtn {
 :root {
   --zoom-btn: 52px;
 }
+.leaflet-control-zoom {
+  width: var(--zoom-btn);
+  height: var(--box);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 12px;
+}
 .leaflet-control-zoom a,
 .leaflet-touch .leaflet-control-zoom a {
-  width: var(--zoom-btn);
-  height: var(--zoom-btn);
-  line-height: var(--zoom-btn);
+  width: 100%;
+  height: auto;
+  flex: 1 1 0;
+  line-height: 1;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
   font-size: 32px;
 }
 .leaflet-touch .leaflet-control-zoom {
