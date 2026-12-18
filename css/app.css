@@ -2769,3 +2769,91 @@ body.navigation-active .bottombar .speed-square.dist-square {
 .zoomslot .leaflet-disabled {
   opacity: 0.3;
 }
+
+/* ---- Bottom bar type scale -------------------------------------------------
+   One family (DM Sans) with tabular figures so digits do not jump as they
+   change. Hierarchy by size and weight: speed is the headline, distance next,
+   then the ETA, the limit sign and the units.
+     speed        44 px / 800   (36 px on the narrowest phones)
+     limit sign   26 px / 800   (21 px for three digits)
+     distance     32 px / 800   (26 px on the narrowest phones)
+     ETA          15 px / 800
+     units        12-13 px / 700, muted (km/h, km) */
+.bottombar {
+  font-family: "DM Sans", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+.bottombar .speed-square {
+  font:
+    800 clamp(36px, 11.5vw, 44px) / 1 "DM Sans",
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.5px;
+}
+.bottombar .speed-square small {
+  font:
+    700 12px/1 "DM Sans",
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.2px;
+}
+.bottombar .limit-sign {
+  font:
+    800 26px/1 "DM Sans",
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.5px;
+}
+.bottombar .limit-sign.long {
+  font-size: 21px;
+}
+.bottombar .dist-square span {
+  font:
+    800 clamp(26px, 8.2vw, 32px) / 1 "DM Sans",
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.5px;
+}
+.bottombar .dist-square small {
+  font:
+    700 13px/1 "DM Sans",
+    system-ui,
+    sans-serif;
+  color: var(--muted);
+}
+.bottombar .dist-square small.eta {
+  font:
+    800 15px/1 "DM Sans",
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+}
+/* Narrow phones: a little smaller so 188 km/h, a 120 sign and 1342.7 km fit */
+@media (max-width: 380px) {
+  .bottombar {
+    padding-left: 6px;
+    padding-right: 2px;
+  }
+  .bottombar .speed-square {
+    font-size: 34px;
+    min-width: 0;
+    padding: 0 2px;
+  }
+  .bottombar .limit-sign {
+    width: 50px;
+    height: 50px;
+    border-width: 5px;
+    font-size: 23px;
+  }
+  .bottombar .limit-sign.long {
+    font-size: 19px;
+  }
+  .bottombar .dist-square span {
+    font-size: 25px;
+  }
+  .zoomslot .leaflet-control-zoom a,
+  .zoomslot .leaflet-touch .leaflet-control-zoom a {
+    width: 46px;
+  }
+}
