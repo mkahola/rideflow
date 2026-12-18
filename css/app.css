@@ -2501,3 +2501,271 @@ body.navigation-active .mutebtn {
     top: 82px;
   }
 }
+
+/* ---- Bottom bar -------------------------------------------------------------
+   One 70 px bar along the bottom edge, in the day or night theme: speed, speed
+   limit, distance left with the ETA below it, and the zoom buttons at the right
+   edge. (The mute button is in the top row with the theme and locate buttons.) */
+:root {
+  --bar-h: 70px;
+}
+.bottombar {
+  position: absolute;
+  z-index: 455;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--bar-h) + var(--ui-bottom));
+  padding: 0 max(8px, env(safe-area-inset-right, 0px)) var(--ui-bottom)
+    max(8px, env(safe-area-inset-left, 0px));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -4px 18px #00000022;
+}
+.bottombar .speedbadge,
+.bottombar .speedcol {
+  display: contents; /* the three readouts become items of the bar */
+}
+.bottombar .speed-square {
+  order: 1;
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 62px;
+  height: 56px;
+  padding: 0 4px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--ink);
+  gap: 2px;
+  font-size: 36px;
+  letter-spacing: -1px;
+}
+.bottombar .speed-square small {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.bottombar .limit-sign {
+  order: 2;
+  flex: none;
+  width: 54px;
+  height: 54px;
+  border-width: 6px;
+  font-size: 22px;
+  box-shadow: none;
+}
+.bottombar .limit-sign.long {
+  font-size: 18px;
+}
+.bottombar .speed-square.dist-square {
+  order: 3;
+  min-width: 0;
+  height: 56px;
+  padding: 0 8px;
+  margin-left: 2px;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  display: none;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-items: baseline;
+  justify-content: start;
+  column-gap: 4px;
+  row-gap: 4px;
+  align-content: center;
+}
+body.navigation-active .bottombar .speed-square.dist-square {
+  display: grid;
+}
+.bottombar .dist-square span {
+  font-size: clamp(24px, 7.2vw, 30px);
+  line-height: 1;
+}
+.bottombar .dist-square small {
+  font-size: 12px;
+}
+.bottombar .dist-square small.eta {
+  grid-column: 1 / -1;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.zoomslot {
+  order: 4;
+  margin-left: auto;
+  flex: none;
+}
+.zoomslot .leaflet-control {
+  float: none;
+  margin: 0;
+  display: flex;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: none;
+  background: var(--panel);
+}
+.zoomslot .leaflet-control-zoom a,
+.zoomslot .leaflet-touch .leaflet-control-zoom a {
+  width: 48px;
+  height: 54px;
+  line-height: 52px;
+  border: 0;
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 30px;
+}
+.zoomslot .leaflet-control-zoom a + a {
+  border-left: 1px solid var(--line);
+}
+/* Mute: in the top row between the theme and locate buttons */
+.maptools .mutebtn {
+  position: static;
+  width: var(--map-btn, 52px);
+  height: var(--map-btn, 52px);
+  border: 2px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 26px;
+}
+/* Everything that used to sit near the bottom edge now sits above the bar */
+.leaflet-bottom {
+  bottom: calc(var(--bar-h) + var(--ui-bottom));
+}
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-bottom-right {
+  bottom: calc(var(--bar-h) + var(--ui-bottom));
+}
+.mapbottom {
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--bar-h) + var(--ui-bottom) + 12px);
+}
+.toast {
+  bottom: calc(var(--bar-h) + var(--ui-bottom) + 28px);
+}
+@media (orientation: landscape) {
+  .navbanner {
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: calc(var(--bar-h) + var(--ui-bottom) + 10px);
+  }
+  .toast {
+    bottom: calc(var(--bar-h) + var(--ui-bottom) + 130px);
+  }
+}
+
+/* Distance and ETA stay in the middle of the bar; speed and limit on the left,
+   zoom on the right */
+.bottombar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 0;
+}
+.bottombar .speedcol {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  grid-column: 1;
+  justify-self: start;
+}
+.bottombar .speed-square {
+  order: 1;
+}
+.bottombar .limit-sign {
+  order: 2;
+}
+.bottombar .speed-square.dist-square {
+  grid-column: 2;
+  margin: 0;
+  padding: 0 6px;
+  border-left: 0;
+  justify-items: center;
+  justify-content: center;
+}
+.bottombar .dist-square small.eta {
+  text-align: center;
+}
+.zoomslot {
+  grid-column: 3;
+  justify-self: end;
+  margin-left: 0;
+}
+
+/* Landscape: the turn box is at the top, between the menu button and the
+   right-hand buttons; the warning boxes go under it */
+@media (orientation: landscape) {
+  .navbanner {
+    top: 12px;
+    bottom: auto;
+    left: 76px;
+    right: 210px;
+  }
+  .camerabox {
+    top: 130px;
+    left: 76px;
+  }
+  .camerabox.trafficbox {
+    top: 200px;
+  }
+  .lanes-on .camerabox {
+    top: 206px;
+  }
+  .lanes-on .camerabox.trafficbox {
+    top: 276px;
+  }
+}
+.bottombar .speedcol {
+  flex-direction: row;
+}
+.camerabox {
+  max-width: calc(100vw - 24px);
+  font-size: clamp(17px, 5.4vw, 24px);
+}
+
+/* Speed, distance and zoom blend into the bar: no boxes, borders or shadows */
+.bottombar .speed-square,
+.bottombar .speed-square.dist-square {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  outline: 0;
+}
+.zoomslot .leaflet-control,
+.zoomslot .leaflet-bar {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: 4px;
+}
+.zoomslot .leaflet-control-zoom a,
+.zoomslot .leaflet-touch .leaflet-control-zoom a {
+  width: 56px;
+  height: var(--bar-h); /* as tall as the bar */
+  line-height: var(--bar-h);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 38px;
+  font-weight: 400;
+}
+.zoomslot .leaflet-control-zoom a + a {
+  border: 0;
+}
+.zoomslot .leaflet-control-zoom a:active,
+.zoomslot .leaflet-control-zoom a:hover {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.zoomslot .leaflet-disabled {
+  opacity: 0.3;
+}

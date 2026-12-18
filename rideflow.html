@@ -472,6 +472,14 @@
                 <path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z" />
               </svg>
             </button>
+            <button
+              class="iconbtn mutebtn"
+              id="voiceBtn"
+              title="Mute voice prompts"
+              aria-label="Mute voice prompts"
+            >
+              🔊
+            </button>
             <div class="loc-compass-stack">
               <button class="iconbtn locbtn" id="locBtn" title="Locate me">
                 <svg
@@ -518,38 +526,33 @@
             </div>
           </div>
         </div>
-        <div class="speedbadge" role="status" aria-label="Speed">
-          <div class="speedcol">
+        <div class="bottombar" id="bottomBar">
+          <div class="speedbadge" role="status" aria-label="Speed">
+            <div class="speedcol">
+              <div
+                class="limit-sign unknown"
+                id="limitSign"
+                aria-label="Speed limit"
+              >
+                <span id="speedLimit">–</span>
+              </div>
+              <div class="speed-square">
+                <span id="currentSpeed">—</span>
+                <small>km/h</small>
+              </div>
+            </div>
             <div
-              class="limit-sign unknown"
-              id="limitSign"
-              aria-label="Speed limit"
+              class="speed-square dist-square"
+              id="distSquare"
+              aria-label="Distance to the finish"
             >
-              <span id="speedLimit">–</span>
-            </div>
-            <div class="speed-square">
-              <span id="currentSpeed">—</span>
-              <small>km/h</small>
+              <span id="distLeft">—</span>
+              <small>km</small>
+              <small class="eta" id="distEta">ETA —</small>
             </div>
           </div>
-          <div
-            class="speed-square dist-square"
-            id="distSquare"
-            aria-label="Distance to the finish"
-          >
-            <span id="distLeft">—</span>
-            <small>km left</small>
-            <small class="eta" id="distEta">ETA —</small>
-          </div>
+          <div class="zoomslot" id="zoomSlot"></div>
         </div>
-        <button
-          class="mutebtn"
-          id="voiceBtn"
-          title="Mute voice prompts"
-          aria-label="Mute voice prompts"
-        >
-          🔊
-        </button>
         <div class="mapbottom">
           <div class="hint">
             <b>TIP</b> &nbsp;Tap anywhere to add a waypoint

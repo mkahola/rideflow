@@ -221,7 +221,14 @@ compassButton.addEventListener("click", () => {
   map._commitRotatePan?.();
   updateCompass();
 });
-L.control.zoom({ position: "bottomright" }).addTo(map);
+// The zoom buttons live in the bottom bar (next to speed and distance).
+const zoomControl = L.control.zoom({ position: "bottomright" });
+zoomControl.addTo(map);
+{
+  const slot = $("#zoomSlot"),
+    box = zoomControl.getContainer?.();
+  if (slot?.append && box) slot.append(box);
+}
 for (const type of [
   "pointerdown",
   "pointerup",
