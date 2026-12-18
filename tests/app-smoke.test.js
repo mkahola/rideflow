@@ -318,6 +318,8 @@ globalThis.fetch = async (url, opts) => {
       json: async () => JSON.parse(body),
     };
   }
+  if (String(url).endsWith("/lanes"))
+    return { ok: true, status: 200, json: async () => ({ lanes: null }) };
   if (String(url).endsWith("/cameras"))
     return { ok: true, status: 200, json: async () => ({ cameras: [] }) };
   if (String(url).endsWith("/maxspeed"))

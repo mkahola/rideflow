@@ -80,6 +80,16 @@ import { createZoomMemory } from "./zoom.js";
 import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
 import {
+  LANES_KEY,
+  LANE_FETCH_M,
+  LANE_SHOW_M,
+  approachOnRoute,
+  laneLabel,
+  laneRowHtml,
+  parseTurnLanes,
+  recommendedLanes,
+} from "./lanes.js";
+import {
   TRAFFIC_KEY,
   createTrafficMessages,
   placeTrafficOnRoute,
@@ -2314,6 +2324,71 @@ const fuel = createFuelStations({
   },
 });
 
+// Lane guidance: the lane layout before the next turn (OpenStreetMap
+// turn:lanes through the Worker), shown in the turn banner as the turn nears.
+let lanesOn = true,
+  laneCache = new Map(), // turn step index -> parsed lanes | null (asked)
+  laneShown = "";
+try {
+  lanesOn = localStorage.getItem(LANES_KEY) !== "off";
+} catch {}
+function resetLanes() {
+  laneCache = new Map();
+  hideLanes();
+}
+function hideLanes() {
+  const row = $("#laneRow");
+  if (row && !row.hidden) row.hidden = true;
+  laneShown = "";
+  document.body.classList.remove("lanes-on");
+}
+async function fetchLanes(turnIndex, turnStep) {
+  laneCache.set(turnIndex, null);
+  const coords = routeData?.features?.[0]?.geometry?.coordinates,
+    from =
+      coords && approachOnRoute(coords, routeCumulative, turnStep._startMeters);
+  if (!from) return;
+  try {
+    const res = await fetch(`${ORS_PROXY}/lanes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ points: [from.at], bearing: from.bearing }),
+    });
+    if (!res.ok) return;
+    const { lanes } = await res.json();
+    if (lanes) laneCache.set(turnIndex, parseTurnLanes(lanes));
+  } catch {
+    // Offline or an older Worker: no lane guidance for this turn.
+  }
+}
+function updateLanes(turnIndex, turnStep, remaining) {
+  if (!lanesOn || !turnStep || remaining > LANE_FETCH_M) return hideLanes();
+  if (!laneCache.has(turnIndex)) fetchLanes(turnIndex, turnStep);
+  const lanes = laneCache.get(turnIndex),
+    use = lanes && recommendedLanes(lanes, turnStep.type);
+  if (!use || remaining > LANE_SHOW_M) return hideLanes();
+  const row = $("#laneRow"),
+    html = laneRowHtml(lanes, use);
+  if (laneShown !== html) {
+    row.innerHTML = html;
+    row.setAttribute("aria-label", laneLabel(lanes, use, speech.lang));
+    laneShown = html;
+  }
+  row.hidden = false;
+  document.body.classList.add("lanes-on");
+}
+{
+  const el = $("#laneGuidance");
+  el.checked = lanesOn;
+  el.addEventListener("change", () => {
+    lanesOn = el.checked;
+    try {
+      localStorage.setItem(LANES_KEY, lanesOn ? "on" : "off");
+    } catch {}
+    if (!lanesOn) hideLanes();
+  });
+}
+
 // Traffic messages (Digitraffic): markers, and warnings for the ones on the route.
 let trafficPlaced = [],
   trafficFired = new Map();
@@ -3116,6 +3191,7 @@ function onNavPosition(pos) {
     offRouteActive ||
     (turnStep && remaining <= TURN_BANNER_M)
   );
+  updateLanes(turnIndex, offRouteActive ? null : turnStep, remaining);
   const band = turnStep ? distanceBand(remaining) : "none";
   if (lastSpokenStep !== turnIndex || lastSpokenBand !== band) {
     if (turnStep && band !== "far")
@@ -3148,6 +3224,7 @@ function prepareNavProgress() {
   const coords = routeData.features[0].geometry.coordinates;
   routeCumulative = buildCumulative(coords);
   trafficFired = new Map();
+  resetLanes();
   placeTrafficOnRoute_();
   annotateStepEnds(navSteps, routeCumulative);
   paceList = mergeTurnPaceNotes(

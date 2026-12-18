@@ -2427,3 +2427,50 @@ body.navigation-active .mutebtn {
 .mapbottom {
   right: 76px; /* clear of the zoom buttons */
 }
+
+/* Lane guidance: a row of lanes in the turn banner, the ones to use lit */
+.lanerow {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 2px solid #3a463d;
+}
+.lanerow[hidden] {
+  display: none;
+}
+.lane {
+  min-width: 52px;
+  height: 64px;
+  padding: 0 8px;
+  display: grid;
+  place-items: center;
+  border: 2px solid #5b685f;
+  border-radius: 10px;
+  color: #8d9a91;
+  font:
+    800 30px/1 Arial,
+    Helvetica,
+    sans-serif;
+  letter-spacing: -2px;
+}
+.lane.use {
+  background: #c9f36b;
+  border-color: #c9f36b;
+  color: #17201b;
+}
+.lanes-on .camerabox {
+  top: 290px;
+}
+.lanes-on .camerabox.trafficbox {
+  top: 372px;
+}
+@media (orientation: landscape) {
+  .lanes-on .camerabox {
+    top: 12px;
+  }
+  .lanes-on .camerabox.trafficbox {
+    top: 82px;
+  }
+}

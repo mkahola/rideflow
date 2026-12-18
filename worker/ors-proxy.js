@@ -6,6 +6,7 @@
 //   GET  /geocode/search
 //   POST /maxspeed                (speed limits near a route, from OpenStreetMap)
 //   POST /cameras                 (fixed speed cameras near a route, OpenStreetMap)
+//   POST /lanes                   (turn:lanes of the road before a turn, OpenStreetMap)
 //   GET  /traffic?lang=fi|en      (accidents, closures and hazards, Digitraffic / Fintraffic)
 //   GET  /tiles/{z}/{x}/{y}.png   (National Land Survey of Finland map tiles)
 //
@@ -455,6 +456,86 @@ async function trafficMessages(url, origin) {
   return res;
 }
 
+// ---- Lane guidance (OpenStreetMap turn:lanes) -------------------------------
+const rad = (x) => (x * Math.PI) / 180;
+const angDiff = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+// Distance (m) from p to segment a-b and the bearing of a->b; points are
+// {lat, lon}. A flat approximation is plenty over a few tens of metres.
+function segmentInfo(p, a, b) {
+  const k = Math.cos(rad(p.lat)),
+    ax = (a.lon - p.lon) * k * 111320,
+    ay = (a.lat - p.lat) * 110540,
+    bx = (b.lon - p.lon) * k * 111320,
+    by = (b.lat - p.lat) * 110540,
+    dx = bx - ax,
+    dy = by - ay,
+    len2 = dx * dx + dy * dy,
+    t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+  return {
+    dist: Math.hypot(ax + t * dx, ay + t * dy),
+    bearing: ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360,
+  };
+}
+// The turn:lanes value for travelling at `bearing` on the way nearest to
+// `at` ({lat, lon}); null when no suitable way carries the tag.
+export function pickTurnLanes(elements, at, bearing) {
+  let best = null;
+  for (const way of elements || []) {
+    const g = way?.geometry,
+      tags = way?.tags || {};
+    if (!Array.isArray(g) || g.length < 2) continue;
+    let near = null;
+    for (let i = 1; i < g.length; i++) {
+      const info = segmentInfo(at, g[i - 1], g[i]);
+      if (!near || info.dist < near.dist) near = info;
+    }
+    if (
+      !near ||
+      near.dist > 25 ||
+      (angDiff(near.bearing, bearing) > 45 &&
+        angDiff(near.bearing, bearing) < 135)
+    )
+      continue;
+    const forward = angDiff(near.bearing, bearing) < 90,
+      oneway = String(tags.oneway || ""),
+      oneWayFwd =
+        /^(yes|true|1)$/.test(oneway) || tags.junction === "roundabout";
+    let value;
+    if (oneWayFwd) value = forward ? tags["turn:lanes"] : undefined;
+    else if (oneway === "-1") value = forward ? undefined : tags["turn:lanes"];
+    else value = tags[forward ? "turn:lanes:forward" : "turn:lanes:backward"];
+    if (!value || !/[|]/.test(value)) continue;
+    if (!best || near.dist < best.dist)
+      best = { dist: near.dist, value: String(value).slice(0, 200) };
+  }
+  return best ? best.value : null;
+}
+async function turnLanes(request, origin) {
+  const { points, body, error } = await readPoints(request, origin);
+  if (error) return error;
+  const bearing = Number(body?.bearing);
+  if (points.length !== 1 || !Number.isFinite(bearing))
+    return json(
+      400,
+      { error: { message: "One point and a bearing." } },
+      origin,
+    );
+  const [lat, lon] = points[0];
+  const query = `[out:json][timeout:10];way(around:25,${lat},${lon})[highway][~"^turn:lanes"~"."];out tags geom;`;
+  const { data, failure } = await askOverpass(query);
+  if (!data)
+    return json(
+      502,
+      { error: { message: `Overpass failed. ${failure}` } },
+      origin,
+    );
+  return json(
+    200,
+    { lanes: pickTurnLanes(data.elements, { lat, lon }, bearing) },
+    origin,
+  );
+}
+
 async function speedCameras(request, origin) {
   const { points, body, error } = await readPoints(request, origin);
   if (error) return error;
@@ -859,6 +940,8 @@ export default {
       return maxSpeed(request, origin);
     if (request.method === "POST" && url.pathname === "/cameras")
       return speedCameras(request, origin);
+    if (request.method === "POST" && url.pathname === "/lanes")
+      return turnLanes(request, origin);
     if (request.method === "GET" && url.pathname === "/traffic")
       return trafficMessages(url, origin);
 
