@@ -2857,3 +2857,72 @@ body.navigation-active .bottombar .speed-square.dist-square {
     width: 46px;
   }
 }
+
+/* ---- Bottom bar: sizes that just fit the 70 px height ----------------------- */
+.bottombar .speed-square {
+  font-size: clamp(40px, 13.5vw, 52px);
+  height: var(--bar-h);
+  gap: 0;
+  line-height: 1;
+}
+.bottombar .speed-square small {
+  font-size: 13px;
+  margin-top: -2px;
+}
+.bottombar .limit-sign {
+  width: clamp(54px, 17vw, 66px);
+  height: clamp(54px, 17vw, 66px);
+  border-width: clamp(5px, 1.7vw, 7px);
+  font-size: clamp(24px, 7.6vw, 30px);
+}
+.bottombar .limit-sign.long {
+  font-size: clamp(20px, 6.2vw, 25px);
+}
+.bottombar .speed-square.dist-square {
+  height: var(--bar-h);
+  row-gap: 3px;
+}
+.bottombar .dist-square span {
+  font-size: clamp(28px, 9.6vw, 40px);
+}
+.bottombar .dist-square small {
+  font-size: 14px;
+}
+.bottombar .dist-square small.eta {
+  font-size: clamp(14px, 4.3vw, 17px);
+}
+.zoomslot {
+  display: flex;
+  gap: 0;
+}
+.zoombtn {
+  width: clamp(44px, 12vw, 56px);
+  height: var(--bar-h);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font:
+    400 40px/1 "DM Sans",
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.zoombtn:active {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.zoombtn:disabled {
+  opacity: 0.3;
+}
+.bottombar .speed-square {
+  font-size: clamp(38px, 13vw, 52px);
+}
+.bottombar .limit-sign {
+  width: clamp(52px, 16vw, 66px);
+  height: clamp(52px, 16vw, 66px);
+}
+.bottombar .dist-square span {
+  font-size: clamp(26px, 9vw, 40px);
+}

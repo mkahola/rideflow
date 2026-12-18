@@ -221,13 +221,23 @@ compassButton.addEventListener("click", () => {
   map._commitRotatePan?.();
   updateCompass();
 });
-// The zoom buttons live in the bottom bar (next to speed and distance).
-const zoomControl = L.control.zoom({ position: "bottomright" });
-zoomControl.addTo(map);
+// The zoom buttons are our own, side by side in the bottom bar (the Leaflet
+// zoom control is off). They grey out at the zoom limits.
 {
-  const slot = $("#zoomSlot"),
-    box = zoomControl.getContainer?.();
-  if (slot?.append && box) slot.append(box);
+  const zin = $("#zoomIn"),
+    zout = $("#zoomOut");
+  zin.onclick = () => map.zoomIn();
+  zout.onclick = () => map.zoomOut();
+  const limits = () => {
+    try {
+      zin.disabled = map.getZoom() >= map.getMaxZoom();
+      zout.disabled = map.getZoom() <= map.getMinZoom();
+    } catch {
+      // not ready yet: leave both enabled
+    }
+  };
+  map.on("zoomend", limits);
+  limits();
 }
 for (const type of [
   "pointerdown",
