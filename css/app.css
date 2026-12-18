@@ -2926,3 +2926,57 @@ body.navigation-active .bottombar .speed-square.dist-square {
 .bottombar .dist-square span {
   font-size: clamp(26px, 9vw, 40px);
 }
+
+/* ---- Bottom bar order: [limit sign + distance/ETA] [speed] [zoom] ----------- */
+.bottombar .speedcol {
+  grid-column: 1;
+  justify-self: start;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+}
+.bottombar .speedcol .limit-sign {
+  order: 0;
+  width: clamp(49px, 16vw - 3px, 63px);
+  height: clamp(49px, 16vw - 3px, 63px);
+  border-width: clamp(5px, 1.7vw, 7px);
+}
+.bottombar .speed-square.dist-square {
+  order: 1;
+  grid-column: auto;
+  margin: 0;
+  /* the 3 px the limit sign gave up */
+  padding: 0 4px 0 9px;
+  justify-items: start;
+  justify-content: start;
+}
+.bottombar .dist-square small.eta {
+  text-align: left;
+}
+.bottombar .speed-square.speed-now {
+  order: 0;
+  grid-column: 2;
+  justify-self: center;
+  min-width: 0;
+  padding: 0 4px;
+}
+.bottombar .zoomslot {
+  grid-column: 3;
+  justify-self: end;
+}
+/* Make room so the speed can sit in the middle of the bar */
+.bottombar .dist-square span {
+  font-size: clamp(22px, 6.6vw, 28px);
+  letter-spacing: -0.8px;
+}
+.bottombar .dist-square small {
+  font-size: 12px;
+}
+.bottombar .dist-square small.eta {
+  font-size: clamp(13px, 3.9vw, 16px);
+}
+.bottombar .speed-square.dist-square {
+  padding: 0 3px 0 6px; /* +3 px on the left of what the sign gave up */
+  column-gap: 3px;
+}

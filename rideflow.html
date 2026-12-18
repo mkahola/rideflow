@@ -536,19 +536,19 @@
               >
                 <span id="speedLimit">–</span>
               </div>
-              <div class="speed-square">
-                <span id="currentSpeed">—</span>
-                <small>km/h</small>
+              <div
+                class="speed-square dist-square"
+                id="distSquare"
+                aria-label="Distance to the finish"
+              >
+                <span id="distLeft">—</span>
+                <small>km</small>
+                <small class="eta" id="distEta">ETA —</small>
               </div>
             </div>
-            <div
-              class="speed-square dist-square"
-              id="distSquare"
-              aria-label="Distance to the finish"
-            >
-              <span id="distLeft">—</span>
-              <small>km</small>
-              <small class="eta" id="distEta">ETA —</small>
+            <div class="speed-square speed-now">
+              <span id="currentSpeed">—</span>
+              <small>km/h</small>
             </div>
           </div>
           <div class="zoomslot" id="zoomSlot">

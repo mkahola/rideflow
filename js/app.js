@@ -226,8 +226,16 @@ compassButton.addEventListener("click", () => {
 {
   const zin = $("#zoomIn"),
     zout = $("#zoomOut");
-  zin.onclick = () => map.zoomIn();
-  zout.onclick = () => map.zoomOut();
+  // A press on these counts as the rider's own zoom, so it is remembered
+  // (see mapTouchedAt) and kept in idle, navigation and after "locate me".
+  zin.onclick = () => {
+    mapTouchedAt = Date.now();
+    map.zoomIn();
+  };
+  zout.onclick = () => {
+    mapTouchedAt = Date.now();
+    map.zoomOut();
+  };
   const limits = () => {
     try {
       zin.disabled = map.getZoom() >= map.getMaxZoom();
@@ -2042,7 +2050,15 @@ $("#locBtn").onclick = async () => {
     const p = await getCurrentPosition();
     idlePausedUntil = 0;
     onLivePosition(p);
-    centreOnRider(p.coords.latitude, p.coords.longitude);
+    // Keep the zoom the rider chose (in this mode); a fitted overview or a
+    // default is not theirs and falls back to the idle zoom.
+    centreOnRider(
+      p.coords.latitude,
+      p.coords.longitude,
+      rememberedZoom(
+        document.body.classList.contains("heading-up") ? "nav" : "idle",
+      ) ?? idleZoom(),
+    );
     notify("Located you");
   } catch (e) {
     notify(e.message);
