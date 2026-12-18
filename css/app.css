@@ -765,6 +765,10 @@ body.navigation-active .mapbottom {
   --muted: #8d9990;
   --line: #303a33;
   --shadow: 0 12px 40px #0006;
+  --instrument-bg: #202923;
+  --instrument-ink: #f2f5ef;
+  --instrument-muted: #aeb8af;
+  --instrument-border: #485248;
 }
 .dark .live {
   background: #26331d;
@@ -2256,6 +2260,10 @@ body.navigation-active .mutebtn {
 :root {
   --map-btn: 52px;
   --box: 104px; /* speed and distance squares */
+  --instrument-bg: #e8e8e8;
+  --instrument-ink: #111;
+  --instrument-muted: #5b6368;
+  --instrument-border: transparent;
 }
 .maptop {
   top: 12px;
@@ -2355,11 +2363,15 @@ body.navigation-active .mutebtn {
   width: var(--box);
   height: var(--box);
   border-radius: 22px;
+  border: 1px solid var(--instrument-border);
+  background: var(--instrument-bg);
+  color: var(--instrument-ink);
   gap: 4px;
   font-size: 50px;
   letter-spacing: -1px;
 }
 .speed-square small {
+  color: var(--instrument-muted);
   font-size: 14px;
 }
 .dist-square span {
@@ -2367,6 +2379,9 @@ body.navigation-active .mutebtn {
 }
 .dist-square small.eta {
   font-size: 15px;
+}
+.dist-square .eta {
+  color: var(--instrument-muted);
 }
 .limit-sign {
   width: 88px;
