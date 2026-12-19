@@ -1300,7 +1300,7 @@ export function paceGrade(radiusM, angleDeg = 0) {
   return 6;
 }
 
-// [{ at, end, dir: "left"|"right", grade, mods: ["tightens"|"tightensHard"|"opens"|"long"],
+// [{ at, end, dir: "left"|"right", grade, mods: ["tightens"|"tightensHard"|"opens"|"long"|"longer"|"longest"],
 //    parts: [{ dir, grade, mods }] }] ordered along the route (metres).
 export function paceNotes(coords, cumulative, lang = "en") {
   if (!Array.isArray(coords) || coords.length < 3) return [];
@@ -1352,7 +1352,16 @@ export function paceNotes(coords, cumulative, lang = "en") {
     if (r2 < r1 * PACE_TIGHTENS_HARD) mods.push("tightensHard");
     else if (r2 < r1 * 0.7) mods.push("tightens");
     else if (r2 > r1 * 1.4) mods.push("opens");
-    if (length > 120 && c.angle > 40) mods.push("long");
+    // How long the bend lasts: "pitkä" > 120 m, "pitkän pitkä" > 250 m,
+    // "pirun pitkä" > 400 m (English just says "long").
+    if (c.angle > 40 && length > PACE_LONG_M[0])
+      mods.push(
+        length > PACE_LONG_M[2]
+          ? "longest"
+          : length > PACE_LONG_M[1]
+            ? "longer"
+            : "long",
+      );
     const part = {
       dir: c.sign < 0 ? "left" : "right",
       grade: paceGrade(radius, c.angle),
@@ -1398,6 +1407,8 @@ export function paceNotes(coords, cumulative, lang = "en") {
   return [...out, ...straights].sort((a, b) => a.at - b.at);
 }
 
+export const PACE_LONG_M = [120, 250, 400];
+const PACE_LONG_MODS = ["long", "longer", "longest"];
 const PACE_FI = {
   straight: "Kutosta pyytää ja puita!",
   roundabout: "liikenneympyrä",
@@ -1422,6 +1433,8 @@ const PACE_FI = {
   tightensHard: "kirraa pirusti",
   opens: "aukee",
   long: "pitkä",
+  longer: "pitkän pitkä",
+  longest: "pirun pitkä",
   into: "heti",
 };
 export function paceNoteText(note, distance, lang = "en") {
@@ -1433,13 +1446,15 @@ export function paceNoteText(note, distance, lang = "en") {
   const w = (k) => (fi ? PACE_FI[k] : k === "tightensHard" ? "tightens" : k),
     part = (p) => {
       if (p.dir === "straight") return `${w("roundabout")} ${w("ahead")}`;
+      const lengthMod = PACE_LONG_MODS.filter((m) => p.mods.includes(m)).pop();
       if (!fi)
         return [
           p.grade === 0 ? `${w(p.dir)} hairpin` : `${w(p.dir)} ${p.grade}`,
-          ...p.mods.map(w),
+          ...(lengthMod ? ["long"] : []),
+          ...p.mods.filter((m) => !PACE_LONG_MODS.includes(m)).map(w),
         ].join(" ");
-      const length = p.mods.includes("long") ? "pitkä " : "",
-        modifiers = p.mods.filter((mod) => mod !== "long").map(w),
+      const length = lengthMod ? `${PACE_FI[lengthMod]} ` : "",
+        modifiers = p.mods.filter((m) => !PACE_LONG_MODS.includes(m)).map(w),
         word = PACE_FI.grades[p.fi ?? p.grade] || PACE_FI.grades[9];
       return [`${length}${w(p.dir)} ${word}`, ...modifiers].join(" ");
     };

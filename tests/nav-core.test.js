@@ -1671,5 +1671,45 @@ test("Finnish rally: bends from a route carry the fine grade", () => {
   const notes = paceNotes(c, buildCumulative(c), "fi");
   assert.equal(notes.length, 1);
   assert.equal(notes[0].parts[0].fi, 8);
-  assert.match(paceNoteText(notes[0], 100, "fi"), /^Pitkä oikee täys miinus/);
+  assert.match(
+    paceNoteText(notes[0], 100, "fi"),
+    /^Pitkän pitkä oikee täys miinus/,
+  );
+});
+
+test("Finnish rally: bend length grades pitkä, pitkän pitkä, pirun pitkä", () => {
+  const say = (mods, lang) =>
+    paceNoteText({ parts: [{ dir: "right", grade: 2, mods }] }, 100, lang);
+  assert.equal(say(["long"], "fi"), "Pitkä oikee nopee 100");
+  assert.equal(say(["longer"], "fi"), "Pitkän pitkä oikee nopee 100");
+  assert.equal(say(["longest"], "fi"), "Pirun pitkä oikee nopee 100");
+  assert.equal(
+    say(["longest", "tightens"], "fi"),
+    "Pirun pitkä oikee nopee kirraa 100",
+  );
+  assert.equal(say(["longer"], "en"), "100, right 2 long");
+});
+
+test("paceNotes grades the length of a bend", () => {
+  const lens = [150, 300, 450].map((m) => {
+    const c = [[25, 60]];
+    let h = 0,
+      lat = 60,
+      lon = 25;
+    const a = 111320,
+      b = 111320 * Math.cos((60 * Math.PI) / 180);
+    const go = (n, r) => {
+      for (let i = 0; i < n; i++) {
+        h += r;
+        lat += (10 * Math.cos((h * Math.PI) / 180)) / a;
+        lon += (10 * Math.sin((h * Math.PI) / 180)) / b;
+        c.push([lon, lat]);
+      }
+    };
+    go(40, 0);
+    go(m / 10, 3);
+    go(60, 0);
+    return paceNotes(c, buildCumulative(c), "fi")[0]?.parts[0].mods;
+  });
+  assert.deepEqual(lens, [["long"], ["longer"], ["longest"]]);
 });
