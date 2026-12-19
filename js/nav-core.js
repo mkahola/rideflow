@@ -1641,14 +1641,20 @@ export function rankPlaces(features, query) {
 // (best ranked) is kept and a later one with the same label within
 // PLACE_DUPLICATE_KM is dropped. Same label far apart (two different places
 // with one name) both stay.
-export const PLACE_DUPLICATE_KM = 10;
+export const PLACE_DUPLICATE_KM = 30;
+// Compared as the reader sees it: case, accents' composition, spacing and
+// punctuation ("Tampere,  Suomi" / "Tampere, Suomi.") make no difference.
+const looseKey = (s) =>
+  placeKey(s)
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
 export function dedupePlaces(places) {
   const kept = [];
   for (const p of places || []) {
-    const key = placeKey(p?.label || p?.name);
+    const key = looseKey(p?.label || p?.name);
     const dup = kept.some(
       (k) =>
-        placeKey(k.label || k.name) === key &&
+        looseKey(k.label || k.name) === key &&
         haversine([k.lon, k.lat], [p.lon, p.lat]) <= PLACE_DUPLICATE_KM * 1000,
     );
     if (!dup) kept.push(p);

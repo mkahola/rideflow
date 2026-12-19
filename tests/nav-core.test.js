@@ -1485,6 +1485,7 @@ test("dedupePlaces: one suggestion per place, the best ranked one stays", async 
     p("Kamppi, Helsinki, Suomi", 60.1689, 24.9322),
     p("Tampere, Suomi", 61.4978, 23.761),
     p("tampere, suomi", 61.4981, 23.7737),
+    p("Tampere,  Suomi.", 61.55, 23.9), // same text, 12 km off, odd spacing
     p("Lasihytti, Nokia, Suomi", 61.47, 23.5),
     p("Lasihytti, Nokia, Suomi", 62.9, 27.7), // same name, 200 km away: a different place
   ];
