@@ -2980,3 +2980,49 @@ body.navigation-active .bottombar .speed-square.dist-square {
   padding: 0 3px 0 6px; /* +3 px on the left of what the sign gave up */
   column-gap: 3px;
 }
+
+/* Navigate when there is nothing to navigate to: a lighter, fully opaque lime
+   (the active button keeps the bright lime) */
+.navigatebtn:disabled,
+.sidebar .navigatebtn:disabled,
+.dark .sidebar .navigatebtn:disabled {
+  opacity: 1;
+  background: #e4f1c0;
+  color: #5c6b41;
+  cursor: not-allowed;
+}
+
+/* Landscape: the bottom bar is 10 % lower and everything in it is 10 % smaller */
+@media (orientation: landscape) {
+  :root {
+    --bar-h: 63px;
+  }
+  .bottombar .speed-square {
+    font-size: 47px;
+  }
+  .bottombar .speed-square small {
+    font-size: 12px;
+  }
+  .bottombar .speedcol .limit-sign {
+    width: 57px;
+    height: 57px;
+    border-width: 6px;
+    font-size: 27px;
+  }
+  .bottombar .speedcol .limit-sign.long {
+    font-size: 22px;
+  }
+  .bottombar .dist-square span {
+    font-size: 25px;
+  }
+  .bottombar .dist-square small {
+    font-size: 11px;
+  }
+  .bottombar .dist-square small.eta {
+    font-size: 14.5px;
+  }
+  .zoombtn {
+    width: 50px;
+    font-size: 36px;
+  }
+}
