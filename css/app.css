@@ -3026,3 +3026,38 @@ body.navigation-active .bottombar .speed-square.dist-square {
     font-size: 36px;
   }
 }
+
+/* Landscape: another 10 % smaller (bar 57 px) */
+@media (orientation: landscape) {
+  :root {
+    --bar-h: 57px;
+  }
+  .bottombar .speed-square {
+    font-size: 42px;
+  }
+  .bottombar .speed-square small {
+    font-size: 11px;
+  }
+  .bottombar .speedcol .limit-sign {
+    width: 51px;
+    height: 51px;
+    border-width: 5px;
+    font-size: 24px;
+  }
+  .bottombar .speedcol .limit-sign.long {
+    font-size: 20px;
+  }
+  .bottombar .dist-square span {
+    font-size: 22.5px;
+  }
+  .bottombar .dist-square small {
+    font-size: 10px;
+  }
+  .bottombar .dist-square small.eta {
+    font-size: 13px;
+  }
+  .zoombtn {
+    width: 45px;
+    font-size: 32px;
+  }
+}
