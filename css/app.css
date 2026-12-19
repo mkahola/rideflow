@@ -3061,3 +3061,25 @@ body.navigation-active .bottombar .speed-square.dist-square {
     font-size: 32px;
   }
 }
+
+/* Finnish C32 speed limit sign as a picture (assets/speed-limit/NN.svg): the
+   picture is the whole sign, so the CSS circle, border and number step aside. */
+.limit-sign #limitImg {
+  display: none;
+}
+.limit-sign.svg {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.limit-sign.svg #speedLimit {
+  display: none;
+}
+.limit-sign.svg #limitImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+}

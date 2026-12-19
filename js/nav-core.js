@@ -1676,3 +1676,11 @@ export function dedupePlaces(places) {
   }
   return kept;
 }
+
+// Finnish speed limit signs (C32) drawn as SVG for these limits; any other
+// limit (15, 90, 110, ...) keeps the plain CSS sign.
+export const LIMIT_SIGNS = [10, 20, 30, 40, 50, 60, 70, 80, 100, 120];
+export function limitSignSrc(limit) {
+  const n = Number(limit);
+  return LIMIT_SIGNS.includes(n) ? `./assets/speed-limit/${n}.svg` : null;
+}

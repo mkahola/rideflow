@@ -1713,3 +1713,14 @@ test("paceNotes grades the length of a bend", () => {
   });
   assert.deepEqual(lens, [["long"], ["longer"], ["longest"]]);
 });
+
+test("limitSignSrc: a picture for the limits that have one, else null", async () => {
+  const { limitSignSrc, LIMIT_SIGNS } = await import("../js/nav-core.js");
+  assert.equal(limitSignSrc(80), "./assets/speed-limit/80.svg");
+  assert.equal(limitSignSrc("120"), "./assets/speed-limit/120.svg");
+  for (const n of [15, 90, 110, 0, null, undefined, "x"])
+    assert.equal(limitSignSrc(n), null);
+  const fs = await import("node:fs");
+  for (const n of LIMIT_SIGNS)
+    assert.ok(fs.existsSync(`assets/speed-limit/${n}.svg`));
+});

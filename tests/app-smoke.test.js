@@ -184,7 +184,11 @@ const mapObj = new Proxy(
       return mapObj;
     },
     getZoom: () => 15,
-    attributionControl: { addAttribution() {}, removeAttribution() {} },
+    attributionControl: {
+      addAttribution() {},
+      setPrefix() {},
+      removeAttribution() {},
+    },
     getSize: () => ({ x: 400, y: 800 }),
     getCenter: () => ({ lat: 60, lng: 24 }),
     distance: () => 0,

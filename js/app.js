@@ -42,6 +42,7 @@ import {
   formatKmLeft,
   rankPlaces,
   dedupePlaces,
+  limitSignSrc,
 } from "./nav-core.js";
 import {
   OFFLINE_CACHE,
@@ -2298,6 +2299,14 @@ function showSpeedLimit(limit, finland = false) {
   sign.classList.toggle("unknown", !limit);
   sign.classList.toggle("fi", finland); // yellow (RAL 1023) in Finland
   sign.classList.toggle("long", String(limit).length > 2);
+  // The Finnish C32 sign as a picture where there is one for this limit.
+  const src = limit ? limitSignSrc(limit) : null,
+    img = $("#limitImg");
+  if (img && src) {
+    img.src = src;
+    img.alt = `Speed limit ${limit}`;
+  }
+  sign.classList.toggle("svg", !!src);
 }
 // ---- Speed cameras ----------------------------------------------------------
 // The Finnish speed camera road sign (assets/speed-camera.png).
