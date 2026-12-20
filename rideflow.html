@@ -159,6 +159,9 @@
           ><label
             ><input type="checkbox" id="laneGuidance" checked /> Lane guidance
             (which lane for the turn)</label
+          ><label
+            ><input type="checkbox" id="roadbookView" /> Rally roadbook (tulips
+            and trip meter)</label
           >
         </fieldset>
         <div class="groupbox">
@@ -427,6 +430,17 @@
       <section class="mapwrap">
         <div id="map"></div>
         <div id="map3d" hidden></div>
+        <section
+          class="roadbook"
+          id="roadbook"
+          hidden
+          aria-label="Rally roadbook"
+        >
+          <ol id="roadbookList"></ol>
+          <p class="rb-empty" id="roadbookEmpty">
+            Add a route or open a GPX track to see its roadbook.
+          </p>
+        </section>
         <div class="camerabox" id="cameraBox" hidden role="status">
           <img src="./assets/speed-camera.png" width="34" height="34" alt="" />
           <span id="cameraText"></span>
@@ -551,6 +565,9 @@
               <span id="currentSpeed">—</span>
               <small>km/h</small>
             </div>
+          </div>
+          <div class="tripmeter" id="tripMeter" hidden aria-label="Trip meter">
+            <span id="tripValue">0.00</span><small>TRIP km</small>
           </div>
           <div class="zoomslot" id="zoomSlot">
             <button

@@ -7,6 +7,7 @@
 //   POST /maxspeed                (speed limits near a route, from OpenStreetMap)
 //   POST /cameras                 (fixed speed cameras near a route, OpenStreetMap)
 //   POST /lanes                   (turn:lanes of the road before a turn, OpenStreetMap)
+//   POST /junctions               (roads meeting at each turn, for the rally roadbook tulips)
 //   GET  /traffic?lang=fi|en      (accidents, closures and hazards, Digitraffic / Fintraffic)
 //   GET  /tiles/{z}/{x}/{y}.png   (National Land Survey of Finland map tiles)
 //
@@ -536,6 +537,81 @@ async function turnLanes(request, origin) {
   );
 }
 
+// ---- Roadbook junctions (OpenStreetMap roads at each turn) ------------------
+const JUNCTION_WAYS =
+  "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|track|road|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link";
+const JUNCTION_NODE_M = 18; // a way "meets" the turn when a vertex is this close
+const JUNCTION_ARM_M = 15; // the branch direction is taken this far out
+const bearingOf = (a, b) => {
+  const k = Math.cos(rad(a.lat)),
+    dx = (b.lon - a.lon) * k,
+    dy = b.lat - a.lat;
+  return ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+};
+const metresBetween = (a, b) => {
+  const k = Math.cos(rad(a.lat));
+  return Math.hypot((b.lon - a.lon) * k * 111320, (b.lat - a.lat) * 110540);
+};
+// Directions (degrees, compass) of every road that leaves `at` ({lat, lon}),
+// including the road the route itself uses; the app tells those apart.
+export function junctionBranches(elements, at) {
+  const out = [];
+  const add = (b) => {
+    if (!out.some((o) => angDiff(o, b) < 25)) out.push(Math.round(b));
+  };
+  for (const way of elements || []) {
+    const g = way?.geometry;
+    if (!Array.isArray(g) || g.length < 2) continue;
+    let node = -1,
+      nodeDist = JUNCTION_NODE_M;
+    g.forEach((v, i) => {
+      const d = metresBetween(at, v);
+      if (d <= nodeDist) {
+        nodeDist = d;
+        node = i;
+      }
+    });
+    if (node < 0) continue;
+    for (const step of [1, -1]) {
+      let j = node + step;
+      while (
+        j + step >= 0 &&
+        j + step < g.length &&
+        metresBetween(g[node], g[j]) < JUNCTION_ARM_M
+      )
+        j += step;
+      if (j < 0 || j >= g.length) continue;
+      if (metresBetween(g[node], g[j]) < 3) continue;
+      add(bearingOf(g[node], g[j]));
+    }
+  }
+  return out;
+}
+async function roadbookJunctions(request, origin) {
+  const { points, error } = await readPoints(request, origin);
+  if (error) return error;
+  const near = points
+    .map(
+      ([lat, lon]) =>
+        `way(around:${JUNCTION_NODE_M + 4},${lat},${lon})["highway"~"^(${JUNCTION_WAYS})$"];`,
+    )
+    .join("");
+  const { data, failure } = await askOverpass(
+    `[out:json][timeout:20];(${near});out tags geom;`,
+  );
+  if (!data)
+    return json(
+      502,
+      { error: { message: `Overpass failed. ${failure}` } },
+      origin,
+    );
+  const junctions = points.map(([lat, lon]) => {
+    const found = junctionBranches(data.elements, { lat, lon });
+    return found.length ? found : null;
+  });
+  return json(200, { junctions }, origin);
+}
+
 async function speedCameras(request, origin) {
   const { points, body, error } = await readPoints(request, origin);
   if (error) return error;
@@ -942,6 +1018,8 @@ export default {
       return speedCameras(request, origin);
     if (request.method === "POST" && url.pathname === "/lanes")
       return turnLanes(request, origin);
+    if (request.method === "POST" && url.pathname === "/junctions")
+      return roadbookJunctions(request, origin);
     if (request.method === "GET" && url.pathname === "/traffic")
       return trafficMessages(url, origin);
 

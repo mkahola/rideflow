@@ -3083,3 +3083,192 @@ body.navigation-active .bottombar .speed-square.dist-square {
   pointer-events: none;
   user-select: none;
 }
+
+/* ---- Rally roadbook ------------------------------------------------------ */
+/* The roadbook replaces the map view; the bottom bar stays, with the trip meter
+   where the zoom buttons were. */
+body.roadbook-on #map,
+body.roadbook-on #map3d,
+body.roadbook-on .camerabox,
+body.roadbook-on .navbanner,
+body.roadbook-on .mapbottom,
+body.roadbook-on .zoombtn {
+  visibility: hidden;
+}
+body.roadbook-on .zoombtn {
+  display: none;
+}
+.roadbook {
+  position: absolute;
+  z-index: 440;
+  inset: 0 0 calc(var(--bar-h) + var(--ui-bottom)) 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 78px max(10px, env(safe-area-inset-right, 0px)) 10px
+    max(10px, env(safe-area-inset-left, 0px));
+}
+.roadbook ol {
+  list-style: none;
+  margin: 0 auto;
+  padding: 0;
+  max-width: 560px;
+}
+.rb-row {
+  display: grid;
+  grid-template-columns: 76px 88px 1fr;
+  align-items: center;
+  gap: 8px;
+  min-height: 92px;
+  padding: 4px 8px;
+  border-bottom: 2px solid var(--line);
+  font-family: "DM Sans", system-ui, sans-serif;
+}
+.rb-next {
+  min-height: 116px;
+  border: 3px solid var(--green);
+  border-radius: 16px;
+  margin-bottom: 6px;
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+}
+.rb-leg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.rb-leg b {
+  font-size: 24px;
+  line-height: 1.05;
+}
+.rb-next .rb-leg b {
+  font-size: 30px;
+}
+.rb-leg small,
+.rb-text small {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+.rb-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.rb-text strong {
+  font-size: 20px;
+  line-height: 1.15;
+}
+.rb-text span {
+  font-size: 15px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.rb-empty {
+  text-align: center;
+  color: var(--muted);
+  margin: 40px 16px;
+}
+.tulip {
+  width: 84px;
+  height: 84px;
+  display: block;
+}
+.rb-next .tulip {
+  width: 96px;
+  height: 96px;
+}
+.tulip path,
+.tulip circle {
+  fill: none;
+  stroke: var(--ink);
+  stroke-linecap: butt;
+  stroke-linejoin: round;
+}
+.tulip .tl-side {
+  stroke: var(--muted);
+  stroke-width: 5;
+}
+.tulip .tl-route {
+  stroke-width: 9;
+}
+.tulip .tl-head,
+.tulip .tl-dot {
+  fill: var(--ink);
+  stroke: none;
+}
+.tulip .tl-num,
+.tulip text {
+  fill: var(--ink);
+  font-weight: 800;
+  font-family: "DM Sans", system-ui, sans-serif;
+}
+/* Trip meter in the bottom bar */
+.tripmeter {
+  display: none;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  grid-column: 3;
+  justify-self: end;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+body.roadbook-on .tripmeter {
+  display: flex;
+}
+.tripmeter span {
+  font:
+    800 clamp(30px, 9vw, 38px) / 1 "DM Sans",
+    system-ui,
+    sans-serif;
+  letter-spacing: -1px;
+}
+.tripmeter small {
+  margin-top: 3px;
+  color: var(--muted);
+  font:
+    700 12px/1 "DM Sans",
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.4px;
+}
+body.roadbook-on .bottombar .zoomslot {
+  display: none;
+}
+@media (orientation: landscape) {
+  .roadbook {
+    /* clear of the menu button and the buttons at the top right */
+    padding: 12px 200px 10px 84px;
+  }
+  .rb-row {
+    min-height: 74px;
+  }
+  .rb-next {
+    min-height: 88px;
+  }
+  .tulip,
+  .rb-next .tulip {
+    width: 66px;
+    height: 66px;
+  }
+  .tripmeter span {
+    font-size: 30px;
+  }
+}
+/* Roadbook polish: room for the live distance, no compass over the list */
+body.roadbook-on .compassbtn {
+  display: none;
+}
+.rb-next {
+  grid-template-columns: 100px 104px 1fr;
+}
+.rb-leg b {
+  white-space: nowrap;
+}
+.rb-next .rb-leg b {
+  font-size: 26px;
+}

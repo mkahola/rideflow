@@ -91,6 +91,14 @@ import {
   recommendedLanes,
 } from "./lanes.js";
 import {
+  ROADBOOK_KEY,
+  aheadText,
+  buildRoadbook,
+  createRoadbookTracker,
+  kmText,
+  roadbookHtml,
+} from "./roadbook.js";
+import {
   TRAFFIC_KEY,
   createTrafficMessages,
   placeTrafficOnRoute,
@@ -585,6 +593,7 @@ function clearRoute(preserveNavigation = false) {
   speedLimitLoad++;
   setCameras(null);
   navSteps = [];
+  rebuildRoadbook();
   $("#distance").textContent = "—";
   $("#duration").textContent = "—";
   $("#turns").textContent = "—";
@@ -1454,6 +1463,7 @@ function applyRoute(data, { fit = true } = {}) {
     steps = stops.some((s) => s.gpx) ? tidyGpxSteps(allSteps) : allSteps;
   $("#turns").textContent = steps.length;
   navSteps = steps;
+  rebuildRoadbook();
   $("#mapstatus").textContent =
     `· ${stops.length} STOPS · ${dist.toFixed(0)} KM`;
   if (typeof offlineButtons === "function") offlineButtons();
@@ -2432,6 +2442,120 @@ function updateLanes(turnIndex, turnStep, remaining) {
   });
 }
 
+// Rally roadbook: the route as tulips, a trip meter in the bottom bar, and the
+// first line following the next turn. Off the route (a missed turn) neither the
+// list nor the trip meter moves. Junction shapes come from the Worker.
+let roadbookOn = false,
+  roadbookEntries = [],
+  roadbookTracker = null,
+  roadbookShown = "",
+  roadbookAhead = null;
+const junctionCache = new Map(); // "lat,lon" -> compass bearings | null
+try {
+  roadbookOn = localStorage.getItem(ROADBOOK_KEY) === "on";
+} catch {}
+const junctionKey = (e) => e.at?.map((x) => x.toFixed(5)).join(",");
+function rebuildRoadbook() {
+  const coords = routeData?.features?.[0]?.geometry?.coordinates;
+  if (!coords || coords.length < 2 || !navSteps.length) {
+    roadbookEntries = [];
+    roadbookTracker = null;
+  } else {
+    const cumulative = buildCumulative(coords);
+    annotateStepEnds(navSteps, cumulative);
+    roadbookEntries = buildRoadbook(navSteps, coords, cumulative);
+    roadbookEntries.forEach((e) => {
+      if (junctionCache.has(junctionKey(e)))
+        e.branches = junctionCache.get(junctionKey(e));
+    });
+    roadbookTracker = createRoadbookTracker(roadbookEntries);
+    if (roadbookOn) fetchJunctions();
+  }
+  roadbookShown = "";
+  renderRoadbook();
+}
+async function fetchJunctions() {
+  const wanted = roadbookEntries.filter(
+    (e) =>
+      e.kind === "turn" &&
+      !e.roundabout &&
+      e.at &&
+      !junctionCache.has(junctionKey(e)),
+  );
+  for (let i = 0; i < wanted.length; i += 25) {
+    const chunk = wanted.slice(i, i + 25);
+    chunk.forEach((e) => junctionCache.set(junctionKey(e), null));
+    try {
+      const res = await fetch(`${ORS_PROXY}/junctions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ points: chunk.map((e) => e.at) }),
+      });
+      if (!res.ok) continue;
+      const { junctions } = await res.json();
+      chunk.forEach((e, k) => {
+        e.branches = junctions?.[k] || null;
+        junctionCache.set(junctionKey(e), e.branches);
+      });
+      roadbookShown = "";
+      renderRoadbook();
+    } catch {
+      // Offline or an older Worker: tulips without the side roads.
+    }
+  }
+}
+function renderRoadbook() {
+  const panel = $("#roadbook");
+  document.body.classList.toggle("roadbook-on", roadbookOn);
+  if (!panel) return;
+  panel.hidden = !roadbookOn;
+  const trip = $("#tripMeter");
+  if (trip) trip.hidden = !roadbookOn;
+  if (!roadbookOn) return;
+  const from = navActive && roadbookTracker ? roadbookTracker.next : 0,
+    key = `${from}|${speech.lang}|${roadbookEntries.length}|${roadbookEntries.filter((e) => e.branches).length}`;
+  $("#roadbookEmpty").hidden = roadbookEntries.length > 0;
+  if (key === roadbookShown) return;
+  roadbookShown = key;
+  $("#roadbookList").innerHTML = roadbookHtml(
+    roadbookEntries,
+    from,
+    speech.lang,
+    navActive && roadbookEntries.length ? roadbookAhead : null,
+  );
+  panel.scrollTop = 0;
+}
+function updateRoadbook(fix) {
+  if (!roadbookTracker) return;
+  const state = roadbookTracker.update(fix);
+  roadbookAhead = state.aheadM;
+  if (!roadbookOn) return;
+  renderRoadbook(); // redraws only when the first line changed
+  const trip = $("#tripValue");
+  if (trip) trip.textContent = kmText(state.tripM);
+  const ahead = $("#roadbookList [data-ahead]");
+  if (ahead) ahead.textContent = aheadText(state.aheadM);
+}
+{
+  const el = $("#roadbookView");
+  if (el) {
+    el.checked = roadbookOn;
+    el.addEventListener("change", () => {
+      roadbookOn = el.checked;
+      try {
+        localStorage.setItem(ROADBOOK_KEY, roadbookOn ? "on" : "off");
+      } catch {}
+      roadbookShown = "";
+      if (roadbookOn && !roadbookEntries.length) rebuildRoadbook();
+      else if (roadbookOn) fetchJunctions();
+      renderRoadbook();
+      scheduleMapResize({ force: true });
+    });
+  }
+  const tv = $("#tripValue");
+  if (tv) tv.textContent = kmText(0);
+}
+
 // Traffic messages (Digitraffic): markers, and warnings for the ones on the route.
 let trafficPlaced = [],
   trafficFired = new Map();
@@ -3100,6 +3224,12 @@ function onNavPosition(pos) {
     { rotateMap: false },
   );
   const along = lastRouteAlongMeters;
+  updateRoadbook({
+    along,
+    distance: best.distance,
+    accuracy,
+    offRoute: offRouteActive,
+  });
   showSpeedLimit(
     offRouteActive ? null : speedLimitAt(speedLimits, along),
     inFinland(markerCoordinate[1], markerCoordinate[0]),
@@ -3270,6 +3400,7 @@ function prepareNavProgress() {
   resetLanes();
   placeTrafficOnRoute_();
   annotateStepEnds(navSteps, routeCumulative);
+  rebuildRoadbook();
   paceList = mergeTurnPaceNotes(
     paceNotes(coords, routeCumulative, speech.lang),
     navSteps,
@@ -3336,6 +3467,7 @@ async function rerouteFrom(lat, lon) {
 function stopNavigation(showToast = true, keepFullscreen = false) {
   const finishedRide = arrived;
   navActive = false;
+  rebuildRoadbook();
   lockRotation(false);
   hideCameraBox();
   trafficPlaced = [];
