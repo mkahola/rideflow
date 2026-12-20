@@ -1729,8 +1729,10 @@ body.navigation-active .mutebtn {
     sans-serif;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
+/* Always fully opaque, also for a rider whose position is a few minutes old */
+.group-pin,
 .group-pin.stale {
-  opacity: 0.5;
+  opacity: 1;
 }
 .groupbox {
   margin: 8px 0 6px;
