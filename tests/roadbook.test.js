@@ -84,56 +84,92 @@ test("buildRoadbook: one line per roundabout, with its exit", () => {
   assert.equal(entryLabel(rb[1], "fi"), "Liikenneympyrä, 2. liittymä");
 });
 
-test("the tracker moves the first line on after each ridden turn and resets the trip", () => {
-  const { coords, cumulative, steps } = zigzag();
-  const rb = buildRoadbook(steps, coords, cumulative),
-    t = createRoadbookTracker(rb),
-    ok = (along) => t.update({ along, distance: 3, accuracy: 10 });
-  assert.equal(t.next, 1);
-  let s = ok(400);
-  assert.equal(s.next, 1);
-  assert.equal(Math.round(s.tripM), 400);
-  assert.ok(Math.abs(s.aheadM - (rb[1].meters - 400)) < 1);
-  s = ok(rb[1].meters + 5); // not past it yet
-  assert.equal(s.next, 1);
-  s = ok(rb[1].meters + 20);
-  assert.equal(s.next, 2);
-  assert.equal(s.changed, true);
-  assert.ok(Math.abs(s.tripM - 20) < 0.01); // reset at the turn
-  s = ok(rb[1].meters + 520);
-  assert.equal(Math.round(s.tripM), 520);
-  assert.equal(s.changed, false);
+const fix = (along, extra = {}) => ({
+  along,
+  distance: 3,
+  accuracy: 10,
+  ...extra,
 });
+// GPS position `m` metres north of the start
+const north = (m) => ({ lat: 60 + m / 111194.9, lon: 25 });
 
-test("a missed turn changes neither the roadbook nor the trip meter", () => {
+test("the first line moves on after each ridden turn; the trip meter does not reset", () => {
   const { coords, cumulative, steps } = zigzag();
   const rb = buildRoadbook(steps, coords, cumulative),
     t = createRoadbookTracker(rb);
-  t.update({ along: 900, distance: 3 });
-  const before = t.tripM;
-  // Straight on past the turn: far from the route, flagged off route.
-  for (const along of [1000, 1030, 1100]) {
-    const s = t.update({ along, distance: 90, accuracy: 10, offRoute: true });
-    assert.equal(s.frozen, true);
-    assert.equal(s.next, 1);
-    assert.equal(s.tripM, before);
-  }
-  // Far from the route without the off-route flag yet: still frozen.
-  const s = t.update({ along: 1200, distance: 80, accuracy: 10 });
-  assert.equal(s.frozen, true);
+  assert.equal(t.next, 1);
+  let s = t.update(fix(400, north(0)));
+  s = t.update(fix(400, north(400)));
   assert.equal(s.next, 1);
-  assert.equal(s.tripM, before);
-  // Back on the route: it carries on.
-  const back = t.update({ along: 1100, distance: 4, accuracy: 10 });
-  assert.equal(back.frozen, false);
-  assert.equal(back.next, 2);
+  assert.equal(Math.round(s.tripM), 400);
+  t.update(fix(700, north(700)));
+  s = t.update(fix(rb[1].meters + 5, north(1005)));
+  assert.equal(s.next, 1, "not past it yet");
+  s = t.update(fix(rb[1].meters + 20, north(1020)));
+  assert.equal(s.next, 2);
+  assert.equal(s.changed, true);
+  assert.equal(Math.round(s.tripM), 1020, "continuous, not reset at the turn");
+  t.update(fix(rb[1].meters + 300, north(1300)));
+  s = t.update(fix(rb[1].meters + 520, north(1520)));
+  assert.equal(Math.round(s.tripM), 1520);
+  assert.equal(s.changed, false);
+});
+
+test("the trip meter ignores GPS jitter and bad fixes", () => {
+  const { coords, cumulative, steps } = zigzag();
+  const t = createRoadbookTracker(buildRoadbook(steps, coords, cumulative));
+  t.update(fix(0, north(0)));
+  for (let i = 0; i < 50; i++) t.update(fix(0, north(i % 2))); // 1 m wobble
+  assert.equal(Math.round(t.tripM), 0);
+  t.update(fix(100, { ...north(100), accuracy: 300 })); // useless fix
+  assert.equal(Math.round(t.tripM), 0);
+  t.update(fix(100, north(100)));
+  assert.equal(Math.round(t.tripM), 100);
+  t.update(fix(100, north(5000))); // a gap in the track is not riding
+  assert.equal(Math.round(t.tripM), 100);
+});
+
+test("a missed turn sets the trip meter to the turn's kilometre post, and it counts on from there", () => {
+  const { coords, cumulative, steps } = zigzag();
+  const rb = buildRoadbook(steps, coords, cumulative),
+    t = createRoadbookTracker(rb),
+    post = rb[1].meters;
+  t.update(fix(900, north(0)));
+  // the odometer has drifted 37 m ahead of the roadbook by now
+  t.update(fix(990, north(1037), { distance: 3 }));
+  // straight on past the turn: off the route
+  let s = t.update(
+    fix(post + 2, { ...north(1060), distance: 70, offRoute: true }),
+  );
+  assert.equal(s.missed, true);
+  assert.equal(s.tripM, post, "set to the kilometre post");
+  assert.equal(s.next, 1, "the roadbook does not move on");
+  s = t.update(
+    fix(post + 2, { ...north(1160), distance: 160, offRoute: true }),
+  );
+  assert.equal(s.missed, false, "once per miss");
+  assert.ok(Math.abs(s.tripM - (post + 100)) < 1, "counts on from there");
+  assert.equal(s.next, 1);
+  // back on the route past the turn: the roadbook moves on
+  s = t.update(fix(post + 200, { ...north(1260), distance: 4 }));
+  assert.equal(s.next, 2);
+});
+
+test("leaving the route far from a turn does not touch the trip meter", () => {
+  const { coords, cumulative, steps } = zigzag();
+  const t = createRoadbookTracker(buildRoadbook(steps, coords, cumulative));
+  t.update(fix(200, north(0)));
+  t.update(fix(200, north(200)));
+  const s = t.update(fix(200, { ...north(230), distance: 80, offRoute: true }));
+  assert.equal(s.missed, false);
+  assert.equal(Math.round(s.tripM), 230);
 });
 
 test("the tracker never runs past the finish", () => {
   const { coords, cumulative, steps } = zigzag();
   const rb = buildRoadbook(steps, coords, cumulative),
     t = createRoadbookTracker(rb);
-  const s = t.update({ along: 99999, distance: 1 });
+  const s = t.update(fix(99999));
   assert.equal(s.next, rb.length - 1);
   t.reset();
   assert.equal(t.next, 1);
@@ -163,11 +199,17 @@ test("tulips: route arrow, side roads, roundabout, u-turn, flags", () => {
     /tl-head/,
   );
   assert.match(tulipSvg(rb[3]), /🏁/);
-  const html = roadbookHtml(rb, 1, "en", 430);
-  assert.match(html, /rb-next/);
-  assert.match(html, /data-ahead>430 m</);
-  assert.equal((html.match(/<li /g) || []).length, 3);
-  assert.doesNotMatch(roadbookHtml(rb, 2, "en", 10), /Itätie/);
+  const html = roadbookHtml(rb, 1, "en");
+  assert.equal((html.match(/<li /g) || []).length, 4, "the whole roadbook");
+  assert.match(html, /rb-next[^>]*data-i="1"/);
+  assert.match(html, /rb-done[^>]*data-i="0"/);
+  // kilometre posts, as they are: nothing counted down, no live distance
+  assert.match(html, /<b>0\.00<\/b>/);
+  assert.match(html, /<b>1\.00<\/b>/);
+  assert.match(html, /<b>2\.00<\/b>/);
+  assert.match(html, /<b>3\.00<\/b>/);
+  assert.doesNotMatch(html, /data-ahead/);
+  assert.doesNotMatch(roadbookHtml(rb, -1, "en"), /rb-done|rb-next/);
 });
 
 test("junctionBranches: roads that leave the junction, deduplicated", () => {

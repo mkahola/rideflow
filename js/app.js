@@ -92,7 +92,6 @@ import {
 } from "./lanes.js";
 import {
   ROADBOOK_KEY,
-  aheadText,
   buildRoadbook,
   createRoadbookTracker,
   kmText,
@@ -670,7 +669,10 @@ map.on("popupopen", (e) => {
 
 // Prompt language, remembered between visits: "en", "fi", or with rally style
 // pace notes ("150, left 4 tightens, into right 2") "en-rally" / "fi-rally".
-const speech = createSpeech({ isMuted: () => navMuted });
+// In roadbook mode the tulips are the guidance: nothing is spoken (no turn
+// prompts, rally notes or warnings).
+let roadbookOn = false;
+const speech = createSpeech({ isMuted: () => navMuted || roadbookOn });
 const promptLangSelect = $("#promptLang");
 if (promptLangSelect) {
   promptLangSelect.value = speech.option;
@@ -2105,7 +2107,7 @@ function startNavigationMode() {
   showDistanceLeft(null);
   $("#mapstatus").textContent = "· NAVIGATION ACTIVE";
   $("#navigateBtn").innerHTML = NAV_STOP_LABEL;
-  speakTurnPrompt(
+  speech.speakTurn(
     navPrompt(
       "navStarted",
       speech.lang,
@@ -2442,19 +2444,12 @@ function updateLanes(turnIndex, turnStep, remaining) {
   });
 }
 
-// In roadbook mode the tulips are the guidance: no spoken turn prompts (the
-// warnings, such as cameras or leaving the route, are still spoken).
-function speakTurnPrompt(text) {
-  if (!roadbookOn) speech.speakTurn(text);
-}
 // Rally roadbook: the route as tulips, a trip meter in the bottom bar, and the
 // first line following the next turn. Off the route (a missed turn) neither the
 // list nor the trip meter moves. Junction shapes come from the Worker.
-let roadbookOn = false,
-  roadbookEntries = [],
+let roadbookEntries = [],
   roadbookTracker = null,
-  roadbookShown = "",
-  roadbookAhead = null;
+  roadbookShown = "";
 const junctionCache = new Map(); // "lat,lon" -> compass bearings | null
 try {
   roadbookOn = localStorage.getItem(ROADBOOK_KEY) === "on";
@@ -2517,29 +2512,45 @@ function renderRoadbook() {
   const trip = $("#tripMeter");
   if (trip) trip.hidden = !roadbookOn;
   if (!roadbookOn) return;
-  const from = navActive && roadbookTracker ? roadbookTracker.next : 0,
-    key = `${from}|${speech.lang}|${roadbookEntries.length}|${roadbookEntries.filter((e) => e.branches).length}`;
   $("#roadbookEmpty").hidden = roadbookEntries.length > 0;
-  if (key === roadbookShown) return;
-  roadbookShown = key;
-  $("#roadbookList").innerHTML = roadbookHtml(
-    roadbookEntries,
-    from,
-    speech.lang,
-    navActive && roadbookEntries.length ? roadbookAhead : null,
-  );
-  panel.scrollTop = 0;
+  const key = `${speech.lang}|${roadbookEntries.length}|${roadbookEntries.filter((e) => e.branches).length}`;
+  if (key !== roadbookShown) {
+    roadbookShown = key;
+    roadbookMarked = -2;
+    $("#roadbookList").innerHTML = roadbookHtml(
+      roadbookEntries,
+      -1,
+      speech.lang,
+    );
+  }
+  markRoadbook();
+}
+// Marks the coming line, dims the ones behind it and scrolls the coming one to
+// the top of the list. Before navigation starts the list is shown from the top.
+let roadbookMarked = -2;
+function markRoadbook() {
+  const panel = $("#roadbook"),
+    next = navActive && roadbookTracker ? roadbookTracker.next : -1;
+  if (next === roadbookMarked) return;
+  roadbookMarked = next;
+  const rows = [...document.querySelectorAll("#roadbookList .rb-row")];
+  rows.forEach((li, i) => {
+    li.classList.toggle("rb-next", i === next);
+    li.classList.toggle("rb-done", i < next);
+  });
+  const row = rows[next],
+    pad = parseFloat(getComputedStyle(panel).paddingTop) || 0,
+    top = row ? Math.max(0, row.offsetTop - pad) : 0;
+  if (panel.scrollTo) panel.scrollTo({ top, behavior: "smooth" });
+  else panel.scrollTop = top;
 }
 function updateRoadbook(fix) {
   if (!roadbookTracker) return;
   const state = roadbookTracker.update(fix);
-  roadbookAhead = state.aheadM;
   if (!roadbookOn) return;
-  renderRoadbook(); // redraws only when the first line changed
+  markRoadbook();
   const trip = $("#tripValue");
   if (trip) trip.textContent = kmText(state.tripM);
-  const ahead = $("#roadbookList [data-ahead]");
-  if (ahead) ahead.textContent = aheadText(state.aheadM);
 }
 {
   const el = $("#roadbookView");
@@ -2551,6 +2562,7 @@ function updateRoadbook(fix) {
         localStorage.setItem(ROADBOOK_KEY, roadbookOn ? "on" : "off");
       } catch {}
       roadbookShown = "";
+      if (roadbookOn && "speechSynthesis" in window) speechSynthesis.cancel();
       if (roadbookOn && !roadbookEntries.length) rebuildRoadbook();
       else if (roadbookOn) fetchJunctions();
       renderRoadbook();
@@ -3235,6 +3247,8 @@ function onNavPosition(pos) {
     distance: best.distance,
     accuracy,
     offRoute: offRouteActive,
+    lat,
+    lon,
   });
   showSpeedLimit(
     offRouteActive ? null : speedLimitAt(speedLimits, along),
@@ -3374,7 +3388,7 @@ function onNavPosition(pos) {
   const band = turnStep ? distanceBand(remaining) : "none";
   if (lastSpokenStep !== turnIndex || lastSpokenBand !== band) {
     if (turnStep && band !== "far")
-      speakTurnPrompt(bandPhrase(band, speech.lang) + ", " + spokenTurnText);
+      speech.speakTurn(bandPhrase(band, speech.lang) + ", " + spokenTurnText);
     lastSpokenStep = turnIndex;
     lastSpokenBand = band;
   }
@@ -3570,7 +3584,7 @@ $("#voiceBtn").onclick = () => {
     : "Mute voice prompts";
   if (navMuted && "speechSynthesis" in window) speechSynthesis.cancel();
   else if (navActive)
-    speakTurnPrompt(
+    speech.speakTurn(
       navSteps[navIndex]
         ? turnInstruction(navSteps[navIndex], speech.lang)
         : navPrompt("voiceOn", speech.lang),

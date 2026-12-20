@@ -3274,3 +3274,7 @@ body.roadbook-on .compassbtn {
 .rb-next .rb-leg b {
   font-size: 26px;
 }
+/* Roadbook lines already ridden stay in the list, above the coming turn */
+.rb-done {
+  opacity: 0.5;
+}

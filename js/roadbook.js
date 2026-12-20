@@ -15,7 +15,6 @@ export const ROADBOOK_PASS_M = 15;
 // ...and only while the GPS fix is this close to the route (or 2 x its accuracy).
 export const ROADBOOK_ON_ROUTE_M = 40;
 const TULIP_SPAN_M = 40; // course before/after the turn used for its angle
-const ROW_LIMIT = 40; // rows drawn at once
 
 function pointAlong(coords, cumulative, meters) {
   const d = Math.max(0, Math.min(meters, cumulative.at(-1) || 0));
@@ -151,12 +150,6 @@ export function entryLabel(entry, lang = "en") {
 
 // 12.4 km as "12.40", the way roadbooks print it.
 export const kmText = (meters) => (Math.max(0, meters) / 1000).toFixed(2);
-// Distance to the next turn: metres when close, kilometres when far.
-export const aheadText = (meters) =>
-  meters < 1000
-    ? `${Math.max(0, Math.round(meters / 10) * 10)} m`
-    : `${(meters / 1000).toFixed(1)} km`;
-
 // ---- Tulip drawing ----------------------------------------------------------
 const esc = (s) =>
   String(s).replace(
@@ -203,42 +196,35 @@ export function tulipSvg(entry, side = []) {
 }
 
 // ---- The list -------------------------------------------------------------
-// Rows from `from` on; the first one is the next turn, with the live distance.
-export function roadbookHtml(entries, from, lang = "en", aheadM = null) {
-  const w = words(lang),
-    rows = entries.slice(from, from + ROW_LIMIT);
-  return rows
-    .map((e, k) => {
-      const first = k === 0,
-        left =
-          first && aheadM !== null
-            ? `<b data-ahead>${aheadText(aheadM)}</b>`
-            : e.kind === "start"
-              ? ""
-              : `<b>${kmText(e.legM)}</b><small>${w.unit}</small>`,
-        road = e.name ? `<span>${esc(e.name)}</span>` : "";
-      return `<li class="rb-row${first ? " rb-next" : ""}${e.kind === "finish" ? " rb-finish" : ""}"><div class="rb-leg">${left}</div><div class="rb-tulip">${tulipSvg(e, sideRoads(e, e.branches))}</div><div class="rb-text"><strong>${esc(entryLabel(e, lang))}</strong>${road}<small>${kmText(e.meters)} ${w.unit}</small></div></li>`;
+// Every line of the roadbook, as printed: the kilometre post at the turn on the
+// left (the distance from the start, nothing is subtracted from it), the tulip,
+// and what to do. `next` is the line that is coming up (marked), the lines
+// before it are done; the app scrolls the next one to the top.
+export function roadbookHtml(entries, next = -1, lang = "en") {
+  const w = words(lang);
+  return entries
+    .map((e, i) => {
+      const road = e.name ? `<span>${esc(e.name)}</span>` : "";
+      return `<li class="rb-row${i === next ? " rb-next" : ""}${i < next ? " rb-done" : ""}${e.kind === "finish" ? " rb-finish" : ""}" data-i="${i}"><div class="rb-leg"><b>${kmText(e.meters)}</b><small>${w.unit}</small></div><div class="rb-tulip">${tulipSvg(e, sideRoads(e, e.branches))}</div><div class="rb-text"><strong>${esc(entryLabel(e, lang))}</strong>${road}</div></li>`;
     })
     .join("");
 }
 
 // ---- Following the rider ----------------------------------------------------
-// Moves the roadbook on when a turn has been ridden and counts the trip meter
-// from it. A fix that is off the route (a missed turn) changes nothing: the
-// list and the trip meter stay where they were until the rider is back on it.
+// The first line moves on when a turn has been ridden. The trip meter is a
+// continuous odometer: it counts every metre ridden from the start. When a turn
+// is missed (the rider is flagged off the route near it) the trip meter is set
+// to the kilometre post printed at that turn, so it agrees with the roadbook
+// again, and it carries on counting from there.
+export const ROADBOOK_MISSED_NEAR_M = 60; // the turn is this close (or behind)
+const FIX_MIN_M = 2, // smaller steps are GPS jitter
+  FIX_MAX_M = 500, // larger ones are a gap in the track, not riding
+  FIX_BAD_ACCURACY_M = 100;
 export function createRoadbookTracker(entries) {
   let next = Math.min(1, entries.length - 1),
-    base = 0,
     tripM = 0,
-    frozen = false,
-    ahead = entries[next]?.meters ?? 0;
-  const state = (changed) => ({
-    next,
-    tripM,
-    frozen,
-    changed,
-    aheadM: ahead,
-  });
+    last = null,
+    wasOff = false;
   return {
     get next() {
       return next;
@@ -248,28 +234,55 @@ export function createRoadbookTracker(entries) {
     },
     reset() {
       next = Math.min(1, entries.length - 1);
-      base = 0;
       tripM = 0;
-      frozen = false;
-      ahead = entries[next]?.meters ?? 0;
+      last = null;
+      wasOff = false;
     },
-    update({ along, distance = 0, accuracy = 20, offRoute = false }) {
-      const near = Math.max(ROADBOOK_ON_ROUTE_M, 2 * (Number(accuracy) || 0));
-      frozen =
-        offRoute || !Number.isFinite(along) || !(Number(distance) <= near);
-      if (frozen) return state(false);
+    // fix: { along, distance, accuracy, offRoute, lat, lon }
+    update({ along, distance = 0, accuracy = 20, offRoute = false, lat, lon }) {
+      // the odometer
+      if (
+        Number.isFinite(lat) &&
+        Number.isFinite(lon) &&
+        !(Number(accuracy) > FIX_BAD_ACCURACY_M)
+      ) {
+        const here = [lon, lat];
+        if (!last) last = here;
+        else {
+          const d = haversine(last, here);
+          if (d >= FIX_MIN_M) {
+            if (d <= FIX_MAX_M) tripM += d;
+            last = here;
+          }
+        }
+      }
+      // a missed turn: off the route at (or just past) the next turn
+      let missed = false;
+      if (
+        offRoute &&
+        !wasOff &&
+        next < entries.length - 1 &&
+        Number.isFinite(along) &&
+        entries[next].meters - along <= ROADBOOK_MISSED_NEAR_M
+      ) {
+        tripM = entries[next].meters;
+        missed = true;
+      }
+      wasOff = offRoute;
+      // a ridden turn: on the route and 15 m beyond it
+      const near = Math.max(ROADBOOK_ON_ROUTE_M, 2 * (Number(accuracy) || 0)),
+        onRoute =
+          !offRoute && Number.isFinite(along) && Number(distance) <= near;
       let changed = false;
       while (
+        onRoute &&
         next < entries.length - 1 &&
         along >= entries[next].meters + ROADBOOK_PASS_M
       ) {
-        base = entries[next].meters;
         next++;
         changed = true;
       }
-      tripM = Math.max(0, along - base);
-      ahead = Math.max(0, entries[next].meters - along);
-      return state(changed);
+      return { next, tripM, changed, missed, onRoute };
     },
   };
 }
