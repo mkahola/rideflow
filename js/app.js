@@ -2679,6 +2679,7 @@ const group = createGroupRide({
     showGroupStatus();
   };
   const sync = () => {
+    voice.setGroup(group.joined ? group.name : null);
     btn.textContent = group.joined ? "Leave" : "Join";
     idInput.disabled = nickInput.disabled = group.joined;
     syncIntercom();

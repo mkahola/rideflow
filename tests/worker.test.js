@@ -797,8 +797,6 @@ test("worker routes /group/<id>/ws to the group's Durable Object, origin and id 
 
 // ---- Intercom ---------------------------------------------------------------
 import {
-  VoiceLeveler,
-  LEVEL_TARGET,
   VOICE_FRAME,
   VOICE_TO_SERVER,
   VOICE_FROM_SERVER,
@@ -816,12 +814,6 @@ const tone = (rms, hz = 300) =>
       Math.sin((2 * Math.PI * hz * i) / 16000) * rms * Math.SQRT2 * 32768,
     ),
   );
-const rmsOf = (bytes) =>
-  Math.sqrt(
-    bytes.reduce((a, b) => a + (srvMuToLinear(b) / 32768) ** 2, 0) /
-      bytes.length,
-  );
-
 test("the server's mu-law codec is the same as the app's", () => {
   for (let s = -32768; s <= 32767; s += 13) {
     assert.equal(srvLinearToMu(s), clientCodec.linearToMu(s), `encode ${s}`);
@@ -829,45 +821,6 @@ test("the server's mu-law codec is the same as the app's", () => {
   for (let b = 0; b < 256; b++)
     assert.equal(srvMuToLinear(b), clientCodec.muToLinear(b), `decode ${b}`);
   assert.equal(clientCodec.VOICE_FRAME, VOICE_FRAME);
-});
-
-test("leveler: quiet and loud speakers come out at the same level, silence is left alone", () => {
-  let now = 1_000_000;
-  const settle = (rms) => {
-    const lv = new VoiceLeveler();
-    let out;
-    for (let i = 0; i < 40; i++) out = lv.process(tone(rms), (now += 40));
-    return { out, lv };
-  };
-  const quiet = settle(0.012),
-    loud = settle(0.4);
-  assert.ok(
-    Math.abs(rmsOf(quiet.out) - LEVEL_TARGET) < 0.012,
-    `quiet ${rmsOf(quiet.out)}`,
-  );
-  assert.ok(
-    Math.abs(rmsOf(loud.out) - LEVEL_TARGET) < 0.012,
-    `loud ${rmsOf(loud.out)}`,
-  );
-  // background noise below the gate gets no boost
-  const hiss = settle(0.001);
-  assert.ok(rmsOf(hiss.out) < 0.0025, "hiss is not amplified");
-  assert.equal(hiss.lv.gain, 1);
-  // peaks never clip: even a very loud frame stays inside the mu-law range
-  const lv = new VoiceLeveler();
-  const shout = lv.process(tone(0.7), (now += 40));
-  assert.ok(Math.max(...shout.map((b) => Math.abs(srvMuToLinear(b)))) <= 32124);
-  // The gain falls faster than it rises: one frame moves it this share of the
-  // way to what the new level needs.
-  const share = (first, second) => {
-    const lv = new VoiceLeveler();
-    for (let i = 0; i < 40; i++) lv.process(tone(first), (now += 40));
-    const g0 = lv.gain;
-    lv.process(tone(second), (now += 40));
-    return (lv.gain - g0) / (LEVEL_TARGET / second - g0);
-  };
-  assert.ok(Math.abs(share(0.02, 0.2) - 0.6) < 0.05, "louder: fast attack");
-  assert.ok(Math.abs(share(0.2, 0.02) - 0.08) < 0.02, "quieter: slow release");
 });
 
 async function intercomRoom() {
@@ -897,10 +850,13 @@ async function intercomRoom() {
   };
   return { ...t, join, done: () => (globalThis.Response = R) };
 }
+// What the app sends: the type byte and a sealed frame (12 byte IV, 640 bytes
+// of voice, 16 byte tag). The server sees only bytes.
+const SEALED = 12 + VOICE_FRAME + 16;
 const frame = (rms = 0.05) => {
-  const f = new Uint8Array(1 + VOICE_FRAME);
+  const f = new Uint8Array(1 + SEALED);
   f[0] = VOICE_TO_SERVER;
-  f.set(tone(rms), 1);
+  f.set(tone(rms), 13);
   return f.buffer;
 };
 
@@ -926,12 +882,12 @@ test("intercom: a voice frame reaches the other riders with the intercom on, nev
         String.fromCharCode(...out.slice(1, 1 + VOICE_TAG_LEN)),
         "rider-aa",
       );
-      assert.equal(out.length, 1 + VOICE_TAG_LEN + VOICE_FRAME);
+      assert.equal(out.length, 1 + VOICE_TAG_LEN + SEALED);
     }
-    // the stream is normalized on the way
-    assert.ok(
-      Math.abs(rmsOf(ben.audio[0].slice(1 + VOICE_TAG_LEN)) - LEVEL_TARGET) <
-        0.015,
+    // the server cannot read the voice, so it passes the bytes on untouched
+    assert.deepEqual(
+      ben.audio[0].slice(1 + VOICE_TAG_LEN),
+      new Uint8Array(frame()).slice(1),
     );
     // a rider with the intercom off cannot speak into the group
     await t.room.webSocketMessage(dan, frame());

@@ -1,7 +1,8 @@
 // Group ride intercom: microphone -> voice activity detector -> server, and the
 // voices of the other riders -> speaker. Only speech is sent (the detector
-// gates the microphone), the server levels each speaker and never sends a
-// rider's own voice back (worker/ors-proxy.js).
+// gates the microphone), every frame is encrypted with a key made from the group
+// name, and the listener's phone levels each speaker. The server only passes the
+// frames on and never sends a rider's own voice back (worker/ors-proxy.js).
 import {
   VOICE_FRAME,
   VOICE_FROM_SERVER,
@@ -9,10 +10,17 @@ import {
   VOICE_TAG_LEN,
   VOICE_TO_SERVER,
   VoiceActivity,
+  VoiceLeveler,
   decodeMu,
   encodeMu,
   resample,
 } from "./voice-codec.js";
+import {
+  VOICE_SEAL_OVERHEAD,
+  deriveVoiceKey,
+  openFrame,
+  sealFrame,
+} from "./voice-crypto.js";
 
 const PLAY_DELAY_S = 0.12, // jitter buffer before a voice starts playing
   PLAY_MAX_AHEAD_S = 0.6, // never let the playback queue grow beyond this
@@ -35,8 +43,13 @@ export function createVoiceChat({
     node = null,
     sink = null,
     vad = null,
-    sending = false;
+    sending = false,
+    key = null, // AES key made from the group name; no key, no intercom audio
+    keyFor = "",
+    sendChain = Promise.resolve(), // keeps encrypted frames in order
+    playChain = Promise.resolve();
   const talkers = new Map(); // tag -> { next, timer }
+  const levelers = new Map(); // tag -> VoiceLeveler
 
   function onBlock(block) {
     const frame = resample(block, ctx.sampleRate, VOICE_RATE);
@@ -44,11 +57,31 @@ export function createVoiceChat({
     const out = vad.process(frame);
     if (vad.speaking !== sending) onTransmit((sending = vad.speaking));
     for (const f of out) {
-      const bytes = new Uint8Array(1 + VOICE_FRAME);
-      bytes[0] = VOICE_TO_SERVER;
-      bytes.set(encodeMu(f), 1);
-      send(bytes);
+      const mu = encodeMu(f),
+        k = key;
+      if (!k) continue; // not in a group yet: nothing leaves the phone
+      sendChain = sendChain
+        .then(async () => {
+          const sealed = await sealFrame(k, mu),
+            bytes = new Uint8Array(1 + sealed.length);
+          bytes[0] = VOICE_TO_SERVER;
+          bytes.set(sealed, 1);
+          send(bytes);
+        })
+        .catch(() => {});
     }
+  }
+
+  // The key is the group name. null (left the group) stops sending and hearing.
+  async function setGroup(name) {
+    const wanted = String(name ?? "");
+    keyFor = wanted;
+    if (!wanted) {
+      key = null;
+      return;
+    }
+    const k = await deriveVoiceKey(wanted).catch(() => null);
+    if (keyFor === wanted) key = k;
   }
 
   // Throws when the microphone is refused or missing.
@@ -59,7 +92,7 @@ export function createVoiceChat({
         channelCount: 1,
         echoCancellation: true, // the speaker must not feed back into the mic
         noiseSuppression: true,
-        autoGainControl: false, // the server levels the voices
+        autoGainControl: false, // each listener's app levels the voices
       },
     });
     try {
@@ -107,19 +140,34 @@ export function createVoiceChat({
       onSpeaking(tag, false);
     }
     talkers.clear();
+    levelers.clear();
   }
 
-  // A voice frame from the server: [2] + tag + mu-law.
+  // A voice frame from the server: [2] + tag + sealed frame. Decrypted and played
+  // in the order it came; a frame that does not open (another group's key, an
+  // old app, damage) is dropped. Resolves when the frame has been handled.
   function play(buffer) {
     const bytes = new Uint8Array(buffer);
     if (
       !ctx ||
       bytes[0] !== VOICE_FROM_SERVER ||
-      bytes.length < 1 + VOICE_TAG_LEN + 8
+      bytes.length < 1 + VOICE_TAG_LEN + VOICE_SEAL_OVERHEAD + 8
     )
-      return;
-    const tag = String.fromCharCode(...bytes.subarray(1, 1 + VOICE_TAG_LEN)),
-      samples = decodeMu(bytes, 1 + VOICE_TAG_LEN),
+      return Promise.resolve();
+    const k = key;
+    playChain = playChain
+      .then(async () => {
+        const mu = await openFrame(k, bytes.subarray(1 + VOICE_TAG_LEN));
+        if (mu && ctx) schedule(bytes.subarray(1, 1 + VOICE_TAG_LEN), mu);
+      })
+      .catch(() => {});
+    return playChain;
+  }
+  function schedule(tagBytes, mu) {
+    const tag = String.fromCharCode(...tagBytes);
+    let leveler = levelers.get(tag);
+    if (!leveler) levelers.set(tag, (leveler = new VoiceLeveler()));
+    const samples = decodeMu(leveler.process(mu)),
       audio = ctx.createBuffer(1, samples.length, VOICE_RATE),
       t = talkers.get(tag) ?? { next: 0, timer: 0 },
       now = ctx.currentTime;
@@ -143,6 +191,7 @@ export function createVoiceChat({
   }
 
   return {
+    setGroup,
     enable,
     disable,
     play,

@@ -2,10 +2,11 @@
 // activity detector. Pure functions and classes, no browser APIs.
 //
 // Wire format (WebSocket binary messages), 16 kHz mono, 40 ms frames:
-//   rider -> server:  [0x01] + 640 mu-law bytes
+//   rider -> server:  [0x01] + sealed frame
 //   server -> riders: [0x02] + 8 ASCII bytes (start of the speaker's rider id)
-//                     + 640 mu-law bytes
-// The server mirrors this codec (worker/ors-proxy.js); a test keeps them equal.
+//                     + the same sealed frame
+// A sealed frame is the 640 mu-law bytes encrypted (js/voice-crypto.js).
+// The server mirrors the constants (worker/ors-proxy.js); a test keeps them equal.
 export const VOICE_RATE = 16000,
   VOICE_FRAME_MS = 40,
   VOICE_FRAME = (VOICE_RATE * VOICE_FRAME_MS) / 1000, // samples per frame
@@ -61,6 +62,58 @@ export function resample(input, fromRate, toRate = VOICE_RATE) {
   }
   return out;
 }
+// Automatic gain for one speaker, done on the listener's phone (the voice is
+// encrypted on the way, so the server cannot do it): aims at a steady speech level. The gain
+// drops fast when someone is loud and rises slowly, silence leaves it alone,
+// and a soft limiter keeps peaks from clipping.
+export const LEVEL_TARGET = 0.08, // RMS, about -22 dBFS
+  LEVEL_GATE = 0.004, // below this a frame is background, not speech
+  LEVEL_MIN_GAIN = 0.15,
+  LEVEL_MAX_GAIN = 10,
+  LEVEL_ATTACK = 0.6,
+  LEVEL_RELEASE = 0.08,
+  LEVEL_IDLE_MS = 1500; // a new utterance starts from a fresh gain
+export class VoiceLeveler {
+  constructor() {
+    this.gain = 1;
+    this.lastAt = 0;
+  }
+  // bytes: mu-law frame -> mu-law frame at the target level
+  process(bytes, now = Date.now()) {
+    const n = bytes.length,
+      x = new Float32Array(n);
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      x[i] = muToLinear(bytes[i]) / 32768;
+      sum += x[i] * x[i];
+    }
+    const rms = Math.sqrt(sum / Math.max(1, n)),
+      fresh = now - this.lastAt > LEVEL_IDLE_MS;
+    this.lastAt = now;
+    const from = this.gain;
+    if (rms > LEVEL_GATE) {
+      const want = Math.min(
+        LEVEL_MAX_GAIN,
+        Math.max(LEVEL_MIN_GAIN, LEVEL_TARGET / rms),
+      );
+      this.gain = fresh
+        ? want
+        : this.gain +
+          (want - this.gain) *
+            (want < this.gain ? LEVEL_ATTACK : LEVEL_RELEASE);
+    }
+    const out = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      // ramp the gain over the frame so it never steps
+      let v = x[i] * (from + ((this.gain - from) * (i + 1)) / n);
+      const a = Math.abs(v);
+      if (a > 0.7) v = Math.sign(v) * (0.7 + 0.3 * Math.tanh((a - 0.7) / 0.3));
+      out[i] = linearToMu(v * 32767);
+    }
+    return out;
+  }
+}
+
 // The first frames (0.4 s) after starting only measure the background noise.
 const CALIBRATE_FRAMES = 10,
   STEADY_FRAMES = 25, // 1 s

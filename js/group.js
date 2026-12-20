@@ -307,5 +307,9 @@ export function createGroupRide({
     get joined() {
       return joined;
     },
+    // The group's name as the server knows it; the intercom key is made from it.
+    get name() {
+      return group;
+    },
   };
 }

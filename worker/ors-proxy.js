@@ -733,12 +733,12 @@ export class GroupStore {
 }
 
 // ---- Group ride intercom -----------------------------------------------------
-// Voice frames arrive as binary WebSocket messages: [0x01] + 640 mu-law bytes
-// (16 kHz mono, 40 ms). Each speaker's stream is levelled here, so a quiet rider
-// and a loud one come out equally loud, and sent as [0x02] + 8 bytes of the
-// speaker's rider id + mu-law bytes to every OTHER rider of the group who has
-// the intercom on. The source never gets its own voice back. Mirrors
-// js/voice-codec.js in the app.
+// Voice frames arrive as binary WebSocket messages: [0x01] + a frame the app
+// has encrypted (16 kHz mono, 40 ms of mu-law, sealed with AES-GCM using a key
+// made from the group name, js/voice-crypto.js). The server cannot read it. It
+// is sent on as [0x02] + 8 bytes of the speaker's rider id + the same bytes to
+// every OTHER rider of the group who has the intercom on. The source never gets
+// its own voice back. Levelling the volume is done by the listener's app.
 export const VOICE_TO_SERVER = 1,
   VOICE_FROM_SERVER = 2,
   VOICE_TAG_LEN = 8,
@@ -763,62 +763,10 @@ export function muToLinear(byte) {
   return u & 0x80 ? -s : s;
 }
 
-// Automatic gain for one speaker: aims at a steady speech level. The gain
-// drops fast when someone is loud and rises slowly, silence leaves it alone,
-// and a soft limiter keeps peaks from clipping.
-export const LEVEL_TARGET = 0.08, // RMS, about -22 dBFS
-  LEVEL_GATE = 0.004, // below this a frame is background, not speech
-  LEVEL_MIN_GAIN = 0.15,
-  LEVEL_MAX_GAIN = 10,
-  LEVEL_ATTACK = 0.6,
-  LEVEL_RELEASE = 0.08,
-  LEVEL_IDLE_MS = 1500; // a new utterance starts from a fresh gain
-export class VoiceLeveler {
-  constructor() {
-    this.gain = 1;
-    this.lastAt = 0;
-  }
-  // bytes: mu-law frame -> mu-law frame at the target level
-  process(bytes, now = Date.now()) {
-    const n = bytes.length,
-      x = new Float32Array(n);
-    let sum = 0;
-    for (let i = 0; i < n; i++) {
-      x[i] = muToLinear(bytes[i]) / 32768;
-      sum += x[i] * x[i];
-    }
-    const rms = Math.sqrt(sum / Math.max(1, n)),
-      fresh = now - this.lastAt > LEVEL_IDLE_MS;
-    this.lastAt = now;
-    const from = this.gain;
-    if (rms > LEVEL_GATE) {
-      const want = Math.min(
-        LEVEL_MAX_GAIN,
-        Math.max(LEVEL_MIN_GAIN, LEVEL_TARGET / rms),
-      );
-      this.gain = fresh
-        ? want
-        : this.gain +
-          (want - this.gain) *
-            (want < this.gain ? LEVEL_ATTACK : LEVEL_RELEASE);
-    }
-    const out = new Uint8Array(n);
-    for (let i = 0; i < n; i++) {
-      // ramp the gain over the frame so it never steps
-      let v = x[i] * (from + ((this.gain - from) * (i + 1)) / n);
-      const a = Math.abs(v);
-      if (a > 0.7) v = Math.sign(v) * (0.7 + 0.3 * Math.tanh((a - 0.7) / 0.3));
-      out[i] = linearToMu(v * 32767);
-    }
-    return out;
-  }
-}
-
 export class GroupRoom {
   constructor(state) {
     this.state = state;
     this.store = new GroupStore();
-    this.levelers = new Map(); // rider -> VoiceLeveler (in memory only)
     this.voiceRate = new Map(); // rider -> { second, frames }
     state.blockConcurrencyWhile(async () => {
       const saved = await state.storage.list({ prefix: "r:" });
@@ -871,7 +819,6 @@ export class GroupRoom {
       // The intercom is on for this rider: voice is accepted from and sent to
       // them. Off again: neither.
       ws.serializeAttachment({ ...who, voice: msg.on === true });
-      if (msg.on !== true) this.levelers.delete(who.rider);
     } else if (msg.t === "bye") {
       await this.#forget(who.rider);
     }
@@ -893,9 +840,8 @@ export class GroupRoom {
     if (rate?.second === second) {
       if (++rate.frames > VOICE_MAX_FRAMES_PER_S) return;
     } else this.voiceRate.set(who.rider, { second, frames: 1 });
-    let leveler = this.levelers.get(who.rider);
-    if (!leveler) this.levelers.set(who.rider, (leveler = new VoiceLeveler()));
-    const voice = leveler.process(data.subarray(1), now),
+    // The voice is encrypted between the riders: pass it on untouched.
+    const voice = data.subarray(1),
       out = new Uint8Array(1 + VOICE_TAG_LEN + voice.length);
     out[0] = VOICE_FROM_SERVER;
     for (let i = 0; i < VOICE_TAG_LEN; i++)
@@ -952,7 +898,6 @@ export class GroupRoom {
   }
   async #forget(rider) {
     this.store.remove(rider);
-    this.levelers.delete(rider);
     this.voiceRate.delete(rider);
     await this.state.storage.delete(`r:${rider}`);
     this.#broadcast({ t: "left", rider }, rider);

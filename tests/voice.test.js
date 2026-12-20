@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import {
   VOICE_FRAME,
   VOICE_RATE,
+  LEVEL_TARGET,
   VoiceActivity,
+  VoiceLeveler,
+  linearToMu,
+  muToLinear,
   decodeMu,
   encodeMu,
   frameDb,
@@ -210,4 +214,55 @@ test("VAD: a long sentence is not cut, and wind that suddenly gets louder stops 
     0,
     "quiet by the end",
   );
+});
+
+// ---- leveler (on the listener's phone) -------------------------------------
+const tone = (rms, hz = 300) =>
+  Uint8Array.from({ length: VOICE_FRAME }, (_, i) =>
+    linearToMu(
+      Math.sin((2 * Math.PI * hz * i) / 16000) * rms * Math.SQRT2 * 32768,
+    ),
+  );
+const rmsOf = (bytes) =>
+  Math.sqrt(
+    bytes.reduce((a, b) => a + (muToLinear(b) / 32768) ** 2, 0) / bytes.length,
+  );
+
+test("leveler: quiet and loud speakers come out at the same level, silence is left alone", () => {
+  let now = 1_000_000;
+  const settle = (rms) => {
+    const lv = new VoiceLeveler();
+    let out;
+    for (let i = 0; i < 40; i++) out = lv.process(tone(rms), (now += 40));
+    return { out, lv };
+  };
+  const quiet = settle(0.012),
+    loud = settle(0.4);
+  assert.ok(
+    Math.abs(rmsOf(quiet.out) - LEVEL_TARGET) < 0.012,
+    `quiet ${rmsOf(quiet.out)}`,
+  );
+  assert.ok(
+    Math.abs(rmsOf(loud.out) - LEVEL_TARGET) < 0.012,
+    `loud ${rmsOf(loud.out)}`,
+  );
+  // background noise below the gate gets no boost
+  const hiss = settle(0.001);
+  assert.ok(rmsOf(hiss.out) < 0.0025, "hiss is not amplified");
+  assert.equal(hiss.lv.gain, 1);
+  // peaks never clip: even a very loud frame stays inside the mu-law range
+  const lv = new VoiceLeveler();
+  const shout = lv.process(tone(0.7), (now += 40));
+  assert.ok(Math.max(...shout.map((b) => Math.abs(muToLinear(b)))) <= 32124);
+  // The gain falls faster than it rises: one frame moves it this share of the
+  // way to what the new level needs.
+  const share = (first, second) => {
+    const lv = new VoiceLeveler();
+    for (let i = 0; i < 40; i++) lv.process(tone(first), (now += 40));
+    const g0 = lv.gain;
+    lv.process(tone(second), (now += 40));
+    return (lv.gain - g0) / (LEVEL_TARGET / second - g0);
+  };
+  assert.ok(Math.abs(share(0.02, 0.2) - 0.6) < 0.05, "louder: fast attack");
+  assert.ok(Math.abs(share(0.2, 0.02) - 0.08) < 0.02, "quieter: slow release");
 });
