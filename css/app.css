@@ -3278,3 +3278,7 @@ body.roadbook-on .compassbtn {
 .rb-done {
   opacity: 0.5;
 }
+/* The roadbook button sits under the base map buttons, in the same style */
+.sidebar .routeopts .roadbook-btn {
+  width: 100%;
+}

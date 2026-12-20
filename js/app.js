@@ -2554,10 +2554,15 @@ function updateRoadbook(fix) {
 }
 {
   const el = $("#roadbookView");
+  const showBtn = () => {
+    el?.classList.toggle("on", roadbookOn);
+    el?.setAttribute("aria-pressed", String(roadbookOn));
+  };
   if (el) {
-    el.checked = roadbookOn;
-    el.addEventListener("change", () => {
-      roadbookOn = el.checked;
+    showBtn();
+    el.addEventListener("click", () => {
+      roadbookOn = !roadbookOn;
+      showBtn();
       try {
         localStorage.setItem(ROADBOOK_KEY, roadbookOn ? "on" : "off");
       } catch {}
