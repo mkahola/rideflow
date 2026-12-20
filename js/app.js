@@ -2105,7 +2105,7 @@ function startNavigationMode() {
   showDistanceLeft(null);
   $("#mapstatus").textContent = "· NAVIGATION ACTIVE";
   $("#navigateBtn").innerHTML = NAV_STOP_LABEL;
-  speech.speakTurn(
+  speakTurnPrompt(
     navPrompt(
       "navStarted",
       speech.lang,
@@ -2442,6 +2442,11 @@ function updateLanes(turnIndex, turnStep, remaining) {
   });
 }
 
+// In roadbook mode the tulips are the guidance: no spoken turn prompts (the
+// warnings, such as cameras or leaving the route, are still spoken).
+function speakTurnPrompt(text) {
+  if (!roadbookOn) speech.speakTurn(text);
+}
 // Rally roadbook: the route as tulips, a trip meter in the bottom bar, and the
 // first line following the next turn. Off the route (a missed turn) neither the
 // list nor the trip meter moves. Junction shapes come from the Worker.
@@ -3368,7 +3373,7 @@ function onNavPosition(pos) {
   const band = turnStep ? distanceBand(remaining) : "none";
   if (lastSpokenStep !== turnIndex || lastSpokenBand !== band) {
     if (turnStep && band !== "far")
-      speech.speakTurn(bandPhrase(band, speech.lang) + ", " + spokenTurnText);
+      speakTurnPrompt(bandPhrase(band, speech.lang) + ", " + spokenTurnText);
     lastSpokenStep = turnIndex;
     lastSpokenBand = band;
   }
@@ -3564,7 +3569,7 @@ $("#voiceBtn").onclick = () => {
     : "Mute voice prompts";
   if (navMuted && "speechSynthesis" in window) speechSynthesis.cancel();
   else if (navActive)
-    speech.speakTurn(
+    speakTurnPrompt(
       navSteps[navIndex]
         ? turnInstruction(navSteps[navIndex], speech.lang)
         : navPrompt("voiceOn", speech.lang),
