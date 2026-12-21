@@ -179,7 +179,7 @@ only and has no police checks. The upstream URL is `TRAFFIC_URL` in
 
 Fixed speed cameras (OpenStreetMap `highway=speed_camera` / `enforcement=maxspeed`)
 along the route are shown on the map with a camera icon. While navigating, the
-app warns 200, 100, 50 and 0 m before each camera, by voice and with a box under
+app warns 200 m before each camera and again when it is there, by voice and with a box under
 the turn instruction bar that goes away once the camera has been passed. The
 Worker needs the new `/cameras` endpoint (`worker/ors-proxy.js`).
 

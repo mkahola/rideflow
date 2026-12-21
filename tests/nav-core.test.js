@@ -660,7 +660,7 @@ test("placeCamerasOnRoute: along the route, other carriageway and far ones left 
   );
 });
 
-test("cameraAlerts: 200, 100, 50 and 0 m once each, box until passed", () => {
+test("cameraAlerts: 200 m and now, once each, box until passed", () => {
   const cams = [{ id: 7, along: 1000, limit: 80 }];
   const fired = new Map(),
     log = [];
@@ -672,11 +672,11 @@ test("cameraAlerts: 200, 100, 50 and 0 m once each, box until passed", () => {
   }
   assert.deepEqual(
     log.map((l) => l[0]),
-    [200, 100, 50, 0],
+    [200, 0],
   );
   assert.deepEqual(
     log.map((l) => l[1]),
-    [200, 100, 50, 15],
+    [200, 15],
   );
   assert.equal(boxAt[0], 800, "box appears 200 m before");
   assert.equal(boxAt.at(-1), 1020, "box stays until 20 m after");
@@ -686,10 +686,10 @@ test("cameraAlerts: a jump over steps announces only the smallest passed one", (
   const cams = [{ id: 1, along: 1000 }];
   const fired = new Map();
   assert.equal(cameraAlerts(cams, 600, fired).events.length, 0);
-  const r = cameraAlerts(cams, 920, fired); // 80 m ahead: 200 and 100 passed
+  const r = cameraAlerts(cams, 920, fired); // 80 m ahead: the 200 m step passed
   assert.deepEqual(
     r.events.map((e) => e.step),
-    [100],
+    [200],
   );
   assert.equal(cameraAlerts(cams, 930, fired).events.length, 0, "no repeat");
   assert.deepEqual(
@@ -708,16 +708,7 @@ test("cameraAlerts: two cameras after each other, passed ones are quiet", () => 
   for (let a = 0; a <= 1000; a += 10)
     for (const e of cameraAlerts(cams, a, fired).events)
       steps.push(`${e.camera.id}:${e.step}`);
-  assert.deepEqual(steps, [
-    "1:200",
-    "1:100",
-    "1:50",
-    "1:0",
-    "2:200",
-    "2:100",
-    "2:50",
-    "2:0",
-  ]);
+  assert.deepEqual(steps, ["1:200", "1:0", "2:200", "2:0"]);
   assert.equal(cameraAlerts(cams, 1000, fired).active, null);
 });
 
@@ -846,7 +837,9 @@ test("idleCameraAlerts: warns for cameras ahead that face the rider, in steps", 
   r = idleCameraAlerts(cams, here, 0, fired);
   assert.equal(r.events.length, 0, "already announced; others do not apply");
   r = idleCameraAlerts(cams, [24.9, north(60)], 0, fired);
-  assert.equal(r.events[0].step, 100);
+  assert.equal(r.events.length, 0, "no step between 200 m and now");
+  r = idleCameraAlerts(cams, [24.9, north(140)], 0, fired);
+  assert.equal(r.events[0].step, 0);
   assert.deepEqual(idleCameraAlerts(cams, here, null, new Map()), {
     events: [],
     active: null,

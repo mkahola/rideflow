@@ -961,7 +961,7 @@ export function inFinland(lat, lon) {
 // ---- Speed cameras ---------------------------------------------------------
 
 // Warn at these distances (metres) before a camera; 0 means "now".
-export const CAMERA_STEPS = [200, 100, 50, 0];
+export const CAMERA_STEPS = [200, 0];
 export const CAMERA_NOW_M = 15; // "now" once this close (GPS is not exact)
 export const CAMERA_PASSED_M = -20; // the box goes away this far past it
 

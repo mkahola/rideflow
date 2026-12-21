@@ -346,7 +346,7 @@ test("script: a 406 or other client error is reported, not retried forever", asy
   assert.equal(calls, 5, "one round only");
 });
 
-test("script: speed cameras on Kehä III, warnings at 200, 100, 50 and 0 m", async () => {
+test("script: speed cameras on Kehä III, warnings at 200 m and now", async () => {
   const net = fakeNetwork();
   const { result, text, files } = await runScript(
     ["--out", "o", "--speed", "100"],
@@ -359,10 +359,10 @@ test("script: speed cameras on Kehä III, warnings at 200, 100, 50 and 0 m", asy
     [11, 12],
   );
   assert.match(text, /Speed cameras on the route: 2 \(4 found near it\)/);
-  assert.equal(result.warnings.length, 8);
+  assert.equal(result.warnings.length, 4);
   assert.deepEqual(
     result.warnings.map((w) => w.step),
-    [200, 100, 50, 0, 200, 100, 50, 0],
+    [200, 0, 200, 0],
   );
   // each warning comes at the right distance before its camera
   for (const w of result.warnings) {

@@ -9,8 +9,8 @@
 //   node scripts/try-speedlimits.mjs --no-cameras       # speed limits only
 //
 // It also finds the fixed speed cameras (OpenStreetMap) along the route and
-// replays a ride past them, printing every warning the app would give: 200,
-// 100, 50 and 0 m before each camera, with the voice prompt text.
+// replays a ride past them, printing every warning the app would give: 200 m
+// before each camera and again at it, with the voice prompt text.
 //
 // It does what the app does (js/nav-core.js: speedQueryChunks -> /maxspeed ->
 // matchSpeedLimits) and prints where the limit changes and how much of the road
