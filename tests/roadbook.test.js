@@ -199,6 +199,15 @@ test("tulips: route arrow, side roads, roundabout, u-turn, flags", () => {
     /tl-head/,
   );
   assert.match(tulipSvg(rb[3]), /🏁/);
+  // the neon marker follows the way out of each turn, not the start or finish
+  for (const e of [
+    rb[1],
+    { kind: "turn", roundabout: true, exit: 3, angle: 40 },
+    { kind: "turn", type: 9, angle: 175, inBearing: 0 },
+  ])
+    assert.equal((tulipSvg(e).match(/class="tl-mark"/g) || []).length, 1);
+  assert.doesNotMatch(tulipSvg(rb[0]), /tl-mark/);
+  assert.doesNotMatch(tulipSvg(rb[3]), /tl-mark/);
   const html = roadbookHtml(rb, 1, "en");
   assert.equal((html.match(/<li /g) || []).length, 4, "the whole roadbook");
   assert.match(html, /rb-next[^>]*data-i="1"/);

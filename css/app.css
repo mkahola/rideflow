@@ -3282,3 +3282,48 @@ body.roadbook-on .compassbtn {
 .sidebar .routeopts .roadbook-btn {
   width: 100%;
 }
+
+/* Highlighter pen: neon yellow marker over the direction of each turn */
+.tulip .tl-mark {
+  stroke: #f2ff00;
+  stroke-width: 24;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  opacity: 0.85;
+  mix-blend-mode: multiply;
+}
+/* On the dark panel the marker glows and the arrow on it turns dark to read */
+.dark .tulip .tl-mark {
+  mix-blend-mode: normal;
+  opacity: 0.95;
+  filter: drop-shadow(0 0 3px #f2ff00);
+}
+.dark .tulip .tl-out {
+  stroke: #101820;
+}
+.dark .tulip .tl-head.tl-out {
+  fill: #101820;
+  stroke: none;
+}
+/* The coming turn is marked as if with a pen, stroke by stroke */
+.rb-next .tulip .tl-mark {
+  animation: rb-mark 0.7s ease-out both;
+}
+@keyframes rb-mark {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rb-next .tulip .tl-mark {
+    animation: none;
+  }
+}
+.tulip {
+  overflow: visible; /* the marker may reach past the drawing's edge */
+}

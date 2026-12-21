@@ -160,8 +160,12 @@ const polar = (cx, cy, r, deg) => [
   +(cx + r * Math.sin((deg * Math.PI) / 180)).toFixed(1),
   +(cy - r * Math.cos((deg * Math.PI) / 180)).toFixed(1),
 ];
-const arrowHead = ([x, y], deg) =>
-  `<path class="tl-head" d="M0,-11L9,4L-9,4Z" transform="translate(${x} ${y}) rotate(${deg})"/>`;
+const arrowHead = ([x, y], deg, extra = "") =>
+  `<path class="tl-head${extra}" d="M0,-11L9,4L-9,4Z" transform="translate(${x} ${y}) rotate(${deg})"/>`;
+
+// The neon yellow highlighter pen over the direction of the turn. pathLength
+// lets the stroke be "drawn" with one animation for any length.
+const marker = (d) => `<path class="tl-mark" pathLength="1" d="${d}"/>`;
 
 // The tulip: the road in from the bottom, the route out (bold, with an arrow),
 // and the other roads that meet there (thin) when the Worker knew them.
@@ -178,7 +182,7 @@ export function tulipSvg(entry, side = []) {
       exit = Math.max(-170, Math.min(170, entry.angle)),
       a = polar(c[0], c[1], R, exit),
       b = polar(c[0], c[1], R + 24, exit);
-    return `${open}<circle class="tl-side" cx="50" cy="50" r="${R}" fill="none"/><path class="tl-route" d="M50,100V${50 + R}"/><path class="tl-route" d="M${a[0]},${a[1]}L${b[0]},${b[1]}"/>${arrowHead(polar(c[0], c[1], R + 28, exit), exit)}${entry.exit ? `<text class="tl-num" x="50" y="58" font-size="24" text-anchor="middle">${entry.exit}</text>` : ""}</svg>`;
+    return `${open}<circle class="tl-side" cx="50" cy="50" r="${R}" fill="none"/><path class="tl-route" d="M50,100V${50 + R}"/>${marker(`M${a[0]},${a[1]}L${polar(c[0], c[1], R + 30, exit).join(",")}`)}<path class="tl-route tl-out" d="M${a[0]},${a[1]}L${b[0]},${b[1]}"/>${arrowHead(polar(c[0], c[1], R + 28, exit), exit, " tl-out")}${entry.exit ? `<text class="tl-num" x="50" y="58" font-size="24" text-anchor="middle">${entry.exit}</text>` : ""}</svg>`;
   }
   const rel = (b) => (((b - entry.inBearing + 540) % 360) - 180) | 0,
     sides = side
@@ -188,11 +192,12 @@ export function tulipSvg(entry, side = []) {
       })
       .join("");
   if (entry.type === 9 || Math.abs(entry.angle) > 160)
-    return `${open}${sides}<path class="tl-route" d="M42,100V40Q42,16 50,16Q58,16 58,40V78" fill="none"/>${arrowHead([58, 82], 180)}</svg>`;
+    return `${open}${sides}${marker("M42,60V40Q42,16 50,16Q58,16 58,40V84")}<path class="tl-route" d="M42,100V60"/><path class="tl-route tl-out" d="M42,60V40Q42,16 50,16Q58,16 58,40V78" fill="none"/>${arrowHead([58, 82], 180, " tl-out")}</svg>`;
   const phi = Math.max(-150, Math.min(150, entry.angle)),
     tip = polar(C[0], C[1], 38, phi),
     stop = polar(C[0], C[1], 30, phi);
-  return `${open}${sides}<path class="tl-route" d="M50,100V${C[1]}L${stop[0]},${stop[1]}"/>${arrowHead(tip, phi)}</svg>`;
+  const end = polar(C[0], C[1], 42, phi);
+  return `${open}${sides}${marker(`M${C[0]},${C[1]}L${end[0]},${end[1]}`)}<path class="tl-route" d="M50,100V${C[1]}"/><path class="tl-route tl-out" d="M${C[0]},${C[1]}L${stop[0]},${stop[1]}"/>${arrowHead(tip, phi, " tl-out")}</svg>`;
 }
 
 // ---- The list -------------------------------------------------------------
