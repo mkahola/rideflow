@@ -1,7 +1,7 @@
 // RIDEFLOW service worker: offline app shell + a capped map-tile cache.
 // Routing and place search always go to the network (never cached).
 // Bump VERSION whenever a shell file changes so clients pick up the update.
-const VERSION = "v80";
+const VERSION = "v81";
 const SHELL_CACHE = `rideflow-shell-${VERSION}`;
 // New name on purpose: older versions stored tiles as opaque responses, and
 // browsers count every opaque response as several MB against the storage
@@ -25,6 +25,7 @@ const SHELL_FILES = [
   "./js/speech.js",
   "./js/fuel.js",
   "./js/lanes.js",
+  "./js/christmas.js",
   "./js/roadbook.js",
   "./js/segmented.js",
   "./js/traffic.js",
