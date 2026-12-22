@@ -325,6 +325,8 @@ const view3d = createView3D({
     onStationClick: (id) => fuel.ask(fuel.get(id)),
     onTrafficClick: (id) => traffic.show(id),
     onUserDrag: () => map.fire("dragstart"),
+    // a pinch or wheel zoom on the 3D map counts as the rider's own zoom
+    onUserMove: () => (mapTouchedAt = Date.now()),
     onStopMove: (i, lat, lng) => moveStop(i, { lat, lng }),
     onStopSelect: (on) => setStopEditing(on),
     onStopRemove: (i) => removeStop(i),
@@ -376,7 +378,18 @@ function setBaseMap(name, { remember = true } = {}) {
     } catch {}
 }
 const navMinZoom = () => rememberedZoom("nav") ?? BASE_MAPS[baseMap].navMinZoom;
+// Each map has its own zoom: the one the rider last chose on it, kept between
+// visits (also after the app was closed). Used when the app opens and when the
+// rider changes map; while navigating the camera follows the "nav" zoom itself.
+function applyRememberedZoom() {
+  if (navActive) return;
+  const z = rememberedZoom(
+    document.body.classList.contains("heading-up") ? "nav" : "idle",
+  );
+  if (z !== null) map.setZoom(z, { animate: false });
+}
 setBaseMap(baseMap, { remember: false });
+applyRememberedZoom();
 // While navigating the map element is larger than the screen (see css/app.css)
 // so rotating it never exposes blank corners. The part the rider can see is the
 // .mapwrap box, centred on the map: all camera maths use this size, not the
@@ -1742,6 +1755,7 @@ async function loadSavedRoute() {
   $("#startMode").value = "current";
   if (navigator.onLine === false && baseMap !== "topo") {
     setBaseMap("topo");
+    applyRememberedZoom();
     notify("Offline · switched to the saved topographic map");
   }
   draw(false);
@@ -1762,7 +1776,10 @@ $("#offlineClear").onclick = async () => {
   await refreshOfflineState();
   notify("Offline map deleted");
 };
-$("#baseMap").onchange = (e) => setBaseMap(e.target.value);
+$("#baseMap").onchange = (e) => {
+  setBaseMap(e.target.value);
+  applyRememberedZoom();
+};
 // READY (top right) means the device is online and the proxy answers.
 const PROXY_CHECK_MS = 30000,
   PROXY_TIMEOUT_MS = 6000;

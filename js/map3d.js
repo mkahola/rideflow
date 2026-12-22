@@ -119,6 +119,7 @@ export function loadMapLibre() {
 //   isNight()         use the dark style
 //   onClick(latlng)   tap on the map
 //   onUserDrag()      the rider started dragging the 3D map
+//   onUserMove()      the rider is moving or zooming the 3D map (zoom is remembered)
 //   onStopMove(index, lat, lng), onStopSelect(selected), onStopRemove(index), onStopStreetView(index)
 //   cameraHtml        markup of the speed camera icon
 // `map` is the Leaflet map.
@@ -349,6 +350,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
   // The rider moved the 3D map: hand the new view back to Leaflet.
   function pushToLeaflet() {
     if (!gesture || !ml) return;
+    hooks.onUserMove?.();
     const zoom = leafletZoom(ml.getZoom());
     if (gesture.dragging || !gesture.locked) {
       const el = ml.getContainer?.() ?? host;
