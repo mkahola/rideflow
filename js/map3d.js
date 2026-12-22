@@ -412,6 +412,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       const el = document.createElement("div");
       el.className = "rider3d";
       el.innerHTML =
+        r.html ||
         '<div class="location-arrow"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 2 44 45 24 35 4 45Z" fill="#287be0" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M24 8 38 38 24 31Z" fill="#78b6ff"/></svg></div>';
       riderMarker = new gl.Marker({
         element: el,

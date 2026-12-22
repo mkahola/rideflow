@@ -90,6 +90,7 @@ import {
   parseTurnLanes,
   recommendedLanes,
 } from "./lanes.js";
+import { cursorHtml, isChristmasTime } from "./christmas.js";
 import {
   ROADBOOK_KEY,
   buildRoadbook,
@@ -313,7 +314,12 @@ const view3d = createView3D({
       const m = window.riderMarker;
       if (!m || !window.lastFix) return null;
       const at = m.getLatLng();
-      return { lat: at.lat, lng: at.lng, dir: window.navArrowDirection ?? 0 };
+      return {
+        lat: at.lat,
+        lng: at.lng,
+        dir: window.navArrowDirection ?? 0,
+        html: cursorHtml(christmasCursor()),
+      };
     },
     onClick: (latlng) => map.fire("click", { latlng }),
     onStationClick: (id) => fuel.ask(fuel.get(id)),
@@ -669,6 +675,12 @@ map.on("popupopen", (e) => {
 
 // Prompt language, remembered between visits: "en", "fi", or with rally style
 // pace notes ("150, left 4 tightens, into right 2") "en-rally" / "fi-rally".
+// Christmas time (23-26 Dec) the cursor is Santa's sleigh; ?santa tries it out.
+const christmasCursor = () =>
+  isChristmasTime(
+    new Date(),
+    /[?&]santa\b/.test(globalThis.location?.search ?? ""),
+  );
 // In roadbook mode the tulips are the guidance: nothing is spoken (no turn
 // prompts, rally notes or warnings).
 let roadbookOn = false;
@@ -3090,13 +3102,14 @@ function updatePositionMarker(
     direction = Number(heading);
   else if (previousFix && moved >= 8)
     direction = bearingDegrees(previousFix, [lon, lat]);
+  const santa = christmasCursor();
   let icon =
     window.riderIcon ||
     (window.riderIcon = L.divIcon({
       className: "location-icon-wrap",
-      html: '<div class="location-arrow"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 2 44 45 24 35 4 45Z" fill="#287be0" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M24 8 38 38 24 31Z" fill="#78b6ff"/></svg></div>',
-      iconSize: [44, 44],
-      iconAnchor: [22, 22],
+      html: cursorHtml(santa),
+      iconSize: santa ? [44, 88] : [44, 44],
+      iconAnchor: santa ? [22, 44] : [22, 22],
     }));
   if (!window.riderMarker) {
     window.riderMarker = L.marker([lat, lon], {

@@ -3327,3 +3327,16 @@ body.roadbook-on .compassbtn {
 .tulip {
   overflow: visible; /* the marker may reach past the drawing's edge */
 }
+
+/* Christmas cursor: Santa's sleigh with reindeer, taller than the arrow */
+.location-arrow.santa,
+.location-arrow.santa svg {
+  width: 44px;
+  height: 88px;
+}
+.location-arrow.santa {
+  filter: drop-shadow(0 2px 4px #10243b99);
+}
+.rider3d:has(.santa) {
+  height: 88px;
+}
