@@ -60,6 +60,7 @@ import {
   ARRIVAL_M,
   BASE_MAPS,
   IDLE_LIMIT_NEAR_M,
+  IDLE_WAYS_RADIUS_M,
   IDLE_LIMIT_REFRESH_M,
   IDLE_LIMIT_RETRY_MS,
   IDLE_ZOOM,
@@ -80,6 +81,7 @@ import { $, esc, notify } from "./dom.js";
 import { createZoomMemory } from "./zoom.js";
 import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
+import { timedFetch } from "./net.js";
 import {
   LANES_KEY,
   LANE_FETCH_M,
@@ -1913,7 +1915,7 @@ async function fetchIdleWays(lat, lon) {
   idleFetchBusy = true;
   idleFetchAt = [lon, lat];
   try {
-    idleWays = await fetchSpeedWays([[lat, lon]]);
+    idleWays = await fetchSpeedWays([[lat, lon]], IDLE_WAYS_RADIUS_M);
     idleFetchFailedAt = 0;
   } catch {
     idleFetchFailedAt = Date.now();
@@ -2824,7 +2826,7 @@ function showCameraAlerts(events, active) {
 // Worker first and the public Overpass servers when that fails.
 async function fetchCameras(points, radius = 40) {
   try {
-    const res = await fetch(`${ORS_PROXY}/cameras`, {
+    const res = await timedFetch(`${ORS_PROXY}/cameras`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ points, radius }),
@@ -2845,7 +2847,7 @@ async function fetchCameras(points, radius = 40) {
   } catch {}
   for (const endpoint of OVERPASS_DIRECT) {
     try {
-      const res = await fetch(endpoint, {
+      const res = await timedFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: `data=${encodeURIComponent(overpassCameraQuery(points, radius))}`,
@@ -2868,14 +2870,21 @@ async function loadCameras() {
     chunks = speedQueryChunks(coords, cumulative),
     found = new Map();
   let failed = 0;
-  for (const chunk of chunks) {
-    try {
-      for (const c of await fetchCameras(chunk)) found.set(c.id, c);
-    } catch {
-      failed++;
+  // Parts that failed (a weak connection on the way) are asked again once the
+  // others are done, so a long ride has no silent gaps.
+  for (let pass = 0, todo = chunks; pass < 2 && todo.length; pass++) {
+    const again = [];
+    for (const chunk of todo) {
+      try {
+        for (const c of await fetchCameras(chunk)) found.set(c.id, c);
+      } catch {
+        again.push(chunk);
+      }
+      if (serial !== cameraLoad) return null; // route changed meanwhile
+      await new Promise((r) => setTimeout(r, 150));
     }
-    if (serial !== cameraLoad) return null; // route changed meanwhile
-    await new Promise((r) => setTimeout(r, 150));
+    todo = again;
+    failed = again.length;
   }
   if (failed === chunks.length && chunks.length) return null; // try again later
   const placed = placeCamerasOnRoute(coords, cumulative, [...found.values()]);
@@ -2890,27 +2899,34 @@ async function loadCameras() {
 // Roads with speed limits near a polyline. First through the Worker; when that
 // fails (Overpass often refuses requests from shared cloud addresses) the
 // phone asks the public Overpass servers itself.
-async function fetchSpeedWays(points) {
+async function fetchSpeedWays(points, radius = 25) {
   let viaWorker = "";
   try {
-    const res = await fetch(`${ORS_PROXY}/maxspeed`, {
+    const res = await timedFetch(`${ORS_PROXY}/maxspeed`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ points }),
+      body: JSON.stringify({ points, radius }),
     });
-    if (res.ok) return (await res.json()).ways || [];
-    const body = await res.json().catch(() => null);
-    viaWorker = body?.error?.message || `HTTP ${res.status}`;
+    if (res.ok) {
+      const data = await res.json();
+      // An older Worker ignores "radius" (and does not echo it): a wide search
+      // then goes to Overpass directly instead.
+      if (radius === 25 || data.radius === radius) return data.ways || [];
+      viaWorker = "Worker too old for wide search";
+    } else {
+      const body = await res.json().catch(() => null);
+      viaWorker = body?.error?.message || `HTTP ${res.status}`;
+    }
   } catch (err) {
     viaWorker = err instanceof TypeError ? "no connection" : err.message;
   }
   let direct = "";
   for (const endpoint of OVERPASS_DIRECT) {
     try {
-      const res = await fetch(endpoint, {
+      const res = await timedFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: `data=${encodeURIComponent(overpassSpeedQuery(points))}`,
+        body: `data=${encodeURIComponent(overpassSpeedQuery(points, 3000, radius))}`,
       });
       const text = await res.text();
       if (!res.ok) {
@@ -2956,21 +2972,29 @@ async function loadSpeedLimits() {
     if (sign) sign.title = text;
   };
   setNote("Looking up speed limits…");
-  for (let i = 0; i < chunks.length; i++) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        ways.push(...(await fetchSpeedWays(chunks[i])));
-        lastError = "";
-        break;
-      } catch (err) {
-        lastError = err instanceof TypeError ? "no connection" : err.message;
-        if (attempt === 0) await new Promise((r) => setTimeout(r, 1000));
+  // Parts that failed are asked again once the others are done.
+  for (let pass = 0, todo = chunks.map((_, i) => i); pass < 2; pass++) {
+    const again = [];
+    for (const i of todo) {
+      lastError = "";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          ways.push(...(await fetchSpeedWays(chunks[i])));
+          lastError = "";
+          break;
+        } catch (err) {
+          lastError = err instanceof TypeError ? "no connection" : err.message;
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 1000));
+        }
       }
+      if (lastError) again.push(i);
+      if (serial !== speedLimitLoad) return null; // route changed meanwhile
+      if (pass === 0 && i === 0 && chunks.length > 1) speedLimits = compute(); // usable early
+      await new Promise((r) => setTimeout(r, 150)); // be gentle on the service
     }
-    if (lastError) failed++;
-    if (serial !== speedLimitLoad) return null; // route changed meanwhile
-    if (i === 0 && chunks.length > 1) speedLimits = compute(); // usable early
-    await new Promise((r) => setTimeout(r, 150)); // be gentle on the service
+    todo = again;
+    failed = again.length;
+    if (!todo.length) break;
   }
   speedLimits = compute();
   const covered = speedLimits.some(([, kmh]) => kmh > 0);

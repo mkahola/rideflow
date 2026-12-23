@@ -854,9 +854,9 @@ export function speedLimitAt(limits, meters, holdM = 250) {
 // Overpass QL for the roads (with a maxspeed or zone:maxspeed tag) within 25 m
 // of a polyline of [lat, lon] points. The Worker (/maxspeed) builds the same
 // query; the app uses this one when it has to ask Overpass directly.
-export function overpassSpeedQuery(points, maxWays = 3000) {
+export function overpassSpeedQuery(points, maxWays = 3000, radius = 25) {
   const line = points.map(([la, lo]) => `${la.toFixed(5)},${lo.toFixed(5)}`);
-  return `[out:json][timeout:25];way(around:25,${line.join(",")})["highway"][~"^(zone:)?maxspeed$"~"."];out tags geom ${maxWays};`;
+  return `[out:json][timeout:25];way(around:${radius},${line.join(",")})["highway"][~"^(zone:)?maxspeed$"~"."];out tags geom ${maxWays};`;
 }
 
 // Speed limit (km/h, 0 = unknown) of the road at a point, from ways as

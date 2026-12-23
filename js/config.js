@@ -64,9 +64,13 @@ export const FUEL_MIN_ZOOM = 11,
     abc: "ABC",
     teboil: "Teboil",
   };
-export const IDLE_LIMIT_NEAR_M = 30,
-  IDLE_LIMIT_REFRESH_M = 400,
-  IDLE_LIMIT_RETRY_MS = 30000;
+// Free riding looks up the roads in a circle around the rider, not just under
+// the rider: at motorway speed the answer would otherwise arrive after the
+// road is behind. A new circle is asked for before the rider reaches its edge.
+export const IDLE_WAYS_RADIUS_M = 1500,
+  IDLE_LIMIT_NEAR_M = 250, // no limit known here: look again after this far
+  IDLE_LIMIT_REFRESH_M = 700,
+  IDLE_LIMIT_RETRY_MS = 10000;
 // Group ride: storage keys, how often the position is sent, and how long a
 // silent rider stays on the map.
 export const GROUP_KEY = "kafferacer-group",

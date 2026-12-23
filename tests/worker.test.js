@@ -251,6 +251,7 @@ test("maxspeed: queries Overpass around the points and returns compact ways", as
   );
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), {
+    radius: 25,
     ways: [
       {
         s: "30",
@@ -267,6 +268,20 @@ test("maxspeed: queries Overpass around the points and returns compact ways", as
       "around:25,60.20000,24.90000,60.21000,24.90000",
     ),
   );
+});
+
+test("maxspeed: a wide radius is passed on, capped and echoed", async () => {
+  let body = "";
+  globalThis.fetch = async (u, init) => {
+    body = decodeURIComponent(init.body);
+    return new Response(JSON.stringify({ elements: [] }));
+  };
+  const res = await worker.fetch(
+    speedReq({ points: [[60.2, 24.9]], radius: 99999 }),
+    env(),
+  );
+  assert.equal((await res.json()).radius, 3000);
+  assert.ok(body.includes("around:3000,60.20000,24.90000"));
 });
 
 test("maxspeed: validates input and origin, reports Overpass failures", async () => {

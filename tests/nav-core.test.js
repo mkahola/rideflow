@@ -1717,3 +1717,8 @@ test("limitSignSrc: a picture for the limits that have one, else null", async ()
   for (const n of LIMIT_SIGNS)
     assert.ok(fs.existsSync(`assets/speed-limit/${n}.svg`));
 });
+
+test("overpassSpeedQuery accepts a wider radius for free riding", () => {
+  const q = overpassSpeedQuery([[60.1, 24.9]], 3000, 1500);
+  assert.match(q, /around:1500,60\.10000,24\.90000/);
+});

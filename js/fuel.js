@@ -10,6 +10,7 @@ import {
   OVERPASS_DIRECT,
 } from "./config.js";
 import { $ } from "./dom.js";
+import { timedFetch } from "./net.js";
 import { fuelFromOverpass, overpassFuelQuery } from "./nav-core.js";
 
 export function fuelTitle(f) {
@@ -30,7 +31,7 @@ async function fetchFuelStations(bounds) {
   )}`;
   for (const endpoint of OVERPASS_DIRECT) {
     try {
-      const res = await fetch(endpoint, {
+      const res = await timedFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body,

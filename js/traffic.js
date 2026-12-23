@@ -4,6 +4,7 @@
 // they lie on the route ahead. Everything here is plain logic except
 // createTrafficMessages (the map layer and the refresh timer).
 import { ORS_PROXY } from "./config.js";
+import { timedFetch } from "./net.js";
 import { cameraAlerts, formatKmLeft, placeCamerasOnRoute } from "./nav-core.js";
 
 export const TRAFFIC_KEY = "rideflow.traffic";
@@ -189,7 +190,9 @@ export function createTrafficMessages({
     if (!on || busy) return;
     busy = true;
     try {
-      const res = await fetch(`${ORS_PROXY}/traffic?lang=${lang2(getLang())}`);
+      const res = await timedFetch(
+        `${ORS_PROXY}/traffic?lang=${lang2(getLang())}`,
+      );
       if (!res.ok) throw Error(String(res.status));
       const data = await res.json();
       items = Array.isArray(data.items) ? data.items : [];
@@ -202,6 +205,10 @@ export function createTrafficMessages({
     }
   }
   map.on("moveend zoomend", render);
+  // Back in the app (or the screen on again): the timer was asleep meanwhile.
+  globalThis.document?.addEventListener?.("visibilitychange", () => {
+    if (!document.hidden) refresh();
+  });
   return {
     get items() {
       return items;
