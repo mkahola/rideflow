@@ -3340,3 +3340,11 @@ body.roadbook-on .compassbtn {
 .rider3d:has(.santa) {
   height: 88px;
 }
+
+/* No speed limit known: the sign keeps its place (invisible), so the
+   remaining distance and ETA stay where they are with a sign showing. */
+.bottombar .speedcol .limit-sign.unknown,
+.bottombar .speedcol .limit-sign.fi.unknown {
+  display: grid;
+  visibility: hidden;
+}
