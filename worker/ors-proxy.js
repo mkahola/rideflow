@@ -244,11 +244,17 @@ const linePoints = (points) =>
 // Roads with a maxspeed tag within 25 m of a polyline of points, from the
 // public Overpass API. Returns { ways: [{ s: "50", g: [[lat, lon], ...] }] }.
 async function maxSpeed(request, origin) {
-  const { points, error } = await readPoints(request, origin);
+  const { points, body, error } = await readPoints(request, origin);
   if (error) return error;
+  // "radius" (default 25 m, at most 3000) lets a phone ask for every road
+  // around the rider; it is echoed so an older app/Worker pair is detectable.
+  const radius = Math.min(
+    3000,
+    Math.max(25, Math.round(Number(body?.radius) || 25)),
+  );
   // Tag filters first, `around` last: Overpass then uses its tag index. (A key
   // regex like [~"maxspeed"~"."] scans everything and times out.)
-  const near = `(around:25,${linePoints(points)})`;
+  const near = `(around:${radius},${linePoints(points)})`;
   const query = `[out:json][timeout:25];(way["highway"]["maxspeed"]${near};way["highway"]["zone:maxspeed"]${near};);out tags geom ${MAX_SPEED_WAYS};`;
   const { data, failure } = await askOverpass(query);
   if (!data)
@@ -268,7 +274,7 @@ async function maxSpeed(request, origin) {
       s: String(e.tags.maxspeed ?? e.tags["zone:maxspeed"]).slice(0, 20),
       g: e.geometry.map((n) => [+n.lat.toFixed(5), +n.lon.toFixed(5)]),
     }));
-  return json(200, { ways }, origin);
+  return json(200, { radius, ways }, origin);
 }
 
 // Fixed speed cameras (OpenStreetMap highway=speed_camera or
