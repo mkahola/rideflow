@@ -1722,3 +1722,13 @@ test("overpassSpeedQuery accepts a wider radius for free riding", () => {
   const q = overpassSpeedQuery([[60.1, 24.9]], 3000, 1500);
   assert.match(q, /around:1500,60\.10000,24\.90000/);
 });
+
+import { nextChunkIndex } from "../js/nav-core.js";
+test("nextChunkIndex: the part under the rider, then ahead, then behind", () => {
+  // 8 km parts: the rider at 20 km is in part 2
+  assert.equal(nextChunkIndex([0, 1, 2, 3, 5], 20000), 2);
+  assert.equal(nextChunkIndex([0, 1, 3, 5], 20000), 3);
+  assert.equal(nextChunkIndex([0, 1], 20000), 1); // nothing ahead: nearest behind
+  assert.equal(nextChunkIndex([4, 2, 7], 0), 2);
+  assert.equal(nextChunkIndex([], 0), null);
+});

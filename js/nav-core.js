@@ -729,10 +729,11 @@ function routePointAt(coords, cumulative, meters, hint) {
 
 // Points ([lat, lon]) along the route, grouped in chunks of about `chunkM`
 // metres, for asking OSM which roads are there. Chunks share an end point.
+export const SPEED_CHUNK_M = 8000;
 export function speedQueryChunks(
   coords,
   cumulative,
-  { chunkM = 8000, stepM = 250 } = {},
+  { chunkM = SPEED_CHUNK_M, stepM = 250 } = {},
 ) {
   const total = cumulative[cumulative.length - 1] || 0;
   if (coords.length < 2 || total <= 0) return [];
@@ -752,6 +753,20 @@ export function speedQueryChunks(
     if (last) break;
   }
   return chunks.filter((c) => c.length >= 2);
+}
+
+// Which route part to look up next: the one the rider is on or the nearest
+// one ahead, and only when nothing is left ahead the nearest one behind.
+// `pending` holds chunk indexes (chunk i starts i * chunkM metres along).
+export function nextChunkIndex(pending, along, chunkM = SPEED_CHUNK_M) {
+  const here = Math.max(0, Math.floor((Number(along) || 0) / chunkM));
+  let ahead = Infinity,
+    behind = -1;
+  for (const i of pending) {
+    if (i >= here) ahead = Math.min(ahead, i);
+    else behind = Math.max(behind, i);
+  }
+  return ahead !== Infinity ? ahead : behind >= 0 ? behind : null;
 }
 
 // Matches the route against OSM ways ({ s: maxspeed tag, g: [[lat, lon], ...] })
