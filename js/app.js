@@ -37,6 +37,7 @@ import {
   etaDate,
   formatClock,
   speedQueryChunks,
+  nextChunkIndex,
   routeFromGpxTrack,
   turnInstruction,
   formatKmLeft,
@@ -1693,8 +1694,9 @@ async function saveOfflineMap() {
   offlineButtons();
   setOfflineProgress(0, plan.count);
   $("#offlineInfo").textContent = "Preparing offline maps…";
-  const limits = speedLimits ?? (await loadSpeedLimits());
-  const cams = cameras ?? (await loadCameras());
+  // A lookup still running has only part of the route: wait for all of it.
+  const limits = (await limitsJob) ?? speedLimits ?? (await loadSpeedLimits());
+  const cams = (await camerasJob) ?? cameras ?? (await loadCameras());
   const meta = {
     speedLimits: limits,
     cameras: cams,
@@ -2860,7 +2862,45 @@ async function fetchCameras(points, radius = 40) {
   }
   throw Error("Speed cameras unavailable");
 }
-async function loadCameras() {
+let camerasJob = null,
+  limitsJob = null; // the lookup in progress (the offline save waits for it)
+// Looks up the parts of a long route one by one: the part the rider is on
+// first, then the ones ahead, and what failed is asked again a few times with
+// a growing wait (a weak stretch of road passes). `work(i)` throws on failure;
+// `progress()` is called now and then so the caller can show what has arrived.
+// Returns the number of parts that never worked, or null when `isCurrent`
+// says the route changed meanwhile.
+async function loadRouteParts(count, isCurrent, work, progress) {
+  let todo = new Set(Array.from({ length: count }, (_, i) => i)),
+    lastProgress = 0;
+  for (let pass = 0; todo.size && pass < 5; pass++) {
+    if (pass) await new Promise((r) => setTimeout(r, pass * 5000));
+    const failed = new Set(),
+      waiting = new Set(todo);
+    while (waiting.size) {
+      const i = nextChunkIndex([...waiting], lastRouteAlongMeters);
+      waiting.delete(i);
+      try {
+        await work(i);
+        todo.delete(i);
+      } catch {
+        failed.add(i);
+      }
+      if (!isCurrent()) return null; // route changed meanwhile
+      if (Date.now() - lastProgress > 3000) {
+        lastProgress = Date.now();
+        progress();
+      }
+      await new Promise((r) => setTimeout(r, 150)); // be gentle on the service
+    }
+    todo = failed;
+  }
+  return todo.size;
+}
+function loadCameras() {
+  return (camerasJob = runLoadCameras());
+}
+async function runLoadCameras() {
   // A 2000 km gravel track would need hundreds of Overpass requests, and the
   // cameras are on public roads: none are looked up for imported tracks.
   if (!routeData || hasImportedGpxTrack()) return null;
@@ -2868,30 +2908,29 @@ async function loadCameras() {
     coords = routeData.features[0].geometry.coordinates,
     cumulative = buildCumulative(coords),
     chunks = speedQueryChunks(coords, cumulative),
-    found = new Map();
-  let failed = 0;
-  // Parts that failed (a weak connection on the way) are asked again once the
-  // others are done, so a long ride has no silent gaps.
-  for (let pass = 0, todo = chunks; pass < 2 && todo.length; pass++) {
-    const again = [];
-    for (const chunk of todo) {
-      try {
-        for (const c of await fetchCameras(chunk)) found.set(c.id, c);
-      } catch {
-        again.push(chunk);
-      }
-      if (serial !== cameraLoad) return null; // route changed meanwhile
-      await new Promise((r) => setTimeout(r, 150));
-    }
-    todo = again;
-    failed = again.length;
-  }
+    found = new Map(),
+    place = () => placeCamerasOnRoute(coords, cumulative, [...found.values()]);
+  const failed = await loadRouteParts(
+    chunks.length,
+    () => serial === cameraLoad,
+    async (i) => {
+      for (const c of await fetchCameras(chunks[i])) found.set(c.id, c);
+    },
+    () => {
+      // what has arrived so far already warns (setCameras would restart this)
+      if (!found.size) return;
+      cameras = place();
+      renderCameraIcons();
+    },
+  );
+  if (failed === null) return null;
   if (failed === chunks.length && chunks.length) return null; // try again later
-  const placed = placeCamerasOnRoute(coords, cumulative, [...found.values()]);
+  const placed = place();
   setCameras(placed);
   console.info("[rideflow] speed cameras", {
     found: found.size,
     onRoute: placed.length,
+    failedParts: failed,
   });
   return placed;
 }
@@ -2956,7 +2995,10 @@ async function fetchSpeedWays(points, radius = 25) {
   throw Error(`Worker: ${viaWorker.slice(0, 90)} · Direct: ${direct}`);
 }
 let speedLimitNote = "Speed limit unknown"; // shown as the sign's tooltip
-async function loadSpeedLimits() {
+function loadSpeedLimits() {
+  return (limitsJob = runLoadSpeedLimits());
+}
+async function runLoadSpeedLimits() {
   if (!routeData || hasImportedGpxTrack()) return null; // see loadCameras
   const serial = ++speedLimitLoad,
     coords = routeData.features[0].geometry.coordinates,
@@ -2972,30 +3014,28 @@ async function loadSpeedLimits() {
     if (sign) sign.title = text;
   };
   setNote("Looking up speed limits…");
-  // Parts that failed are asked again once the others are done.
-  for (let pass = 0, todo = chunks.map((_, i) => i); pass < 2; pass++) {
-    const again = [];
-    for (const i of todo) {
+  failed = await loadRouteParts(
+    chunks.length,
+    () => serial === speedLimitLoad,
+    async (i) => {
       lastError = "";
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           ways.push(...(await fetchSpeedWays(chunks[i])));
           lastError = "";
-          break;
+          return;
         } catch (err) {
           lastError = err instanceof TypeError ? "no connection" : err.message;
           if (attempt === 0) await new Promise((r) => setTimeout(r, 1000));
         }
       }
-      if (lastError) again.push(i);
-      if (serial !== speedLimitLoad) return null; // route changed meanwhile
-      if (pass === 0 && i === 0 && chunks.length > 1) speedLimits = compute(); // usable early
-      await new Promise((r) => setTimeout(r, 150)); // be gentle on the service
-    }
-    todo = again;
-    failed = again.length;
-    if (!todo.length) break;
-  }
+      throw Error(lastError);
+    },
+    () => {
+      if (ways.length) speedLimits = compute(); // usable while it is loading
+    },
+  );
+  if (failed === null) return null;
   speedLimits = compute();
   const covered = speedLimits.some(([, kmh]) => kmh > 0);
   if (failed === chunks.length && chunks.length) {
