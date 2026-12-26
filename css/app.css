@@ -582,6 +582,20 @@ body {
   transform-origin: center;
   transition: transform 90ms linear;
 }
+/* The dial follows the day / night theme (the attributes are the day colours) */
+.dark .compassbtn .cp-dial {
+  fill: #202923;
+}
+.dark .compassbtn .cp-ring {
+  stroke: #485248;
+}
+.dark .compassbtn .cp-south {
+  fill: #e4e9e2;
+  stroke: #aeb8af;
+}
+.dark .compassbtn .cp-hub {
+  fill: #f2f5ef;
+}
 .compassbtn:hover {
   filter: brightness(0.96);
 }
