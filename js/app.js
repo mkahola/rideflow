@@ -84,7 +84,6 @@ import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
 import { timedFetch } from "./net.js";
 import {
-  LANES_KEY,
   LANE_FETCH_M,
   LANE_SHOW_M,
   approachOnRoute,
@@ -102,7 +101,6 @@ import {
   roadbookHtml,
 } from "./roadbook.js";
 import {
-  TRAFFIC_KEY,
   createTrafficMessages,
   placeTrafficOnRoute,
   trafficAlerts,
@@ -2414,12 +2412,8 @@ const fuel = createFuelStations({
 
 // Lane guidance: the lane layout before the next turn (OpenStreetMap
 // turn:lanes through the Worker), shown in the turn banner as the turn nears.
-let lanesOn = true,
-  laneCache = new Map(), // turn step index -> parsed lanes | null (asked)
+let laneCache = new Map(), // turn step index -> parsed lanes | null (asked)
   laneShown = "";
-try {
-  lanesOn = localStorage.getItem(LANES_KEY) !== "off";
-} catch {}
 function resetLanes() {
   laneCache = new Map();
   hideLanes();
@@ -2450,7 +2444,7 @@ async function fetchLanes(turnIndex, turnStep) {
   }
 }
 function updateLanes(turnIndex, turnStep, remaining) {
-  if (!lanesOn || !turnStep || remaining > LANE_FETCH_M) return hideLanes();
+  if (!turnStep || remaining > LANE_FETCH_M) return hideLanes();
   if (!laneCache.has(turnIndex)) fetchLanes(turnIndex, turnStep);
   const lanes = laneCache.get(turnIndex),
     use = lanes && recommendedLanes(lanes, turnStep.type);
@@ -2465,18 +2459,6 @@ function updateLanes(turnIndex, turnStep, remaining) {
   row.hidden = false;
   document.body.classList.add("lanes-on");
 }
-{
-  const el = $("#laneGuidance");
-  el.checked = lanesOn;
-  el.addEventListener("change", () => {
-    lanesOn = el.checked;
-    try {
-      localStorage.setItem(LANES_KEY, lanesOn ? "on" : "off");
-    } catch {}
-    if (!lanesOn) hideLanes();
-  });
-}
-
 // Rally roadbook: the route as tulips, a trip meter in the bottom bar, and the
 // first line following the next turn. Off the route (a missed turn) neither the
 // list nor the trip meter moves. Junction shapes come from the Worker.
@@ -2654,21 +2636,7 @@ function updateTrafficWarnings(along) {
       active.remaining,
     );
 }
-{
-  const el = $("#trafficMessages");
-  let saved = true; // on unless the rider turned it off
-  try {
-    saved = localStorage.getItem(TRAFFIC_KEY) !== "off";
-  } catch {}
-  el.checked = saved;
-  traffic.setEnabled(saved);
-  el.addEventListener("change", () => {
-    try {
-      localStorage.setItem(TRAFFIC_KEY, el.checked ? "on" : "off");
-    } catch {}
-    traffic.setEnabled(el.checked);
-  });
-}
+traffic.setEnabled(true); // always on
 
 // Group ride: riders of the same group see each other on the map.
 let intercomNote = "",

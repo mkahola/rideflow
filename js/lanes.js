@@ -4,7 +4,6 @@
 // tests/lanes.test.js. Coordinates are [lon, lat] unless stated otherwise.
 import { angleDiff, bearingDegrees, haversine } from "./nav-core.js";
 
-export const LANES_KEY = "rideflow.lanes";
 export const LANE_FETCH_M = 1200; // ask for the layout this far before a turn
 export const LANE_SHOW_M = 500; // show it this far before a turn
 const APPROACH_M = 25; // the road is looked up this far before the turn

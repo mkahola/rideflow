@@ -7,7 +7,6 @@ import { ORS_PROXY } from "./config.js";
 import { timedFetch } from "./net.js";
 import { cameraAlerts, formatKmLeft, placeCamerasOnRoute } from "./nav-core.js";
 
-export const TRAFFIC_KEY = "rideflow.traffic";
 export const TRAFFIC_REFRESH_MS = 60_000;
 export const TRAFFIC_MIN_ZOOM = 8;
 export const TRAFFIC_MAX_SHOWN = 150;
