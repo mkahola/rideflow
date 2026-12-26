@@ -281,7 +281,8 @@ test("maxspeed: a wide radius is passed on, capped and echoed", async () => {
     env(),
   );
   assert.equal((await res.json()).radius, 3000);
-  assert.ok(body.includes("around:3000,60.20000,24.90000"));
+  // widened by the most the snapping to the 0.005° grid can move the centre
+  assert.ok(body.includes("around:3394,60.20000,24.90000"));
 });
 
 test("maxspeed: validates input and origin, reports Overpass failures", async () => {
@@ -513,7 +514,7 @@ test("cameras: a wider search radius is honoured (and echoed), capped at 5 km", 
   const body = await a.json();
   assert.equal(body.radius, 3000);
   assert.equal(body.cameras[0].direction, 275);
-  assert.match(seen[0], /around:3000,/);
+  assert.match(seen[0], /around:3788,/);
   const b = await worker.fetch(
     camReq({ points: [[60.2, 24.9]], radius: 99999 }),
     env(),
@@ -993,4 +994,70 @@ test("worker: GroupRoom accepts a percent-encoded UTF-8 group and nickname", asy
   assert.equal(groupFromSegment("%E0%A4%A"), "");
   assert.equal(cleanNick("Päivi Öhman"), "Päivi Öhman");
   assert.equal(Array.from(cleanNick("ä".repeat(30))).length, 20);
+});
+
+// Cloudflare's Cache API, as far as the Worker uses it
+function fakeCache() {
+  const store = new Map();
+  return {
+    store,
+    default: {
+      match: async (req) => store.get(req.url)?.clone(),
+      put: async (req, res) => void store.set(req.url, res),
+    },
+  };
+}
+
+test("overpass answers are cached for a day and shared by riders on the same road", async () => {
+  const cache = fakeCache();
+  globalThis.caches = cache;
+  try {
+    let asked = 0;
+    globalThis.fetch = async () => {
+      asked++;
+      return overpassJson([
+        {
+          type: "way",
+          tags: { highway: "primary", maxspeed: "80" },
+          geometry: [
+            { lat: 60.2, lon: 24.9 },
+            { lat: 60.201, lon: 24.9 },
+          ],
+        },
+      ]);
+    };
+    const ask = (lat, lon) =>
+      worker.fetch(speedReq({ points: [[lat, lon]], radius: 1500 }), env());
+    const a = await (await ask(60.2001, 24.9002)).json();
+    // another rider a few hundred metres away: same grid cell, no new query
+    const b = await (await ask(60.2012, 24.8991)).json();
+    assert.equal(asked, 1);
+    assert.deepEqual(b, a);
+    assert.equal(
+      [...cache.store.values()][0].headers.get("Cache-Control"),
+      "public, max-age=86400",
+    );
+    // a rider in the next cell asks again
+    await ask(60.25, 24.9);
+    assert.equal(asked, 2);
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test("overpass failures are not cached", async () => {
+  const cache = fakeCache();
+  globalThis.caches = cache;
+  try {
+    let asked = 0;
+    globalThis.fetch = async () => {
+      asked++;
+      return new Response("busy", { status: 429 });
+    };
+    const res = await worker.fetch(speedReq({ points: [[60.2, 24.9]] }), env());
+    assert.equal(res.status, 502);
+    assert.equal(cache.store.size, 0);
+  } finally {
+    delete globalThis.caches;
+  }
 });

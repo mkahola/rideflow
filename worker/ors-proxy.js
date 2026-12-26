@@ -15,6 +15,7 @@
 //   - Only the configured origins may call it (ALLOWED_ORIGINS, comma separated).
 //   - Only those three paths and only whitelisted query parameters are forwarded.
 //   - Directions bodies are size- and waypoint-limited.
+//   - Overpass answers (limits, cameras, lanes, junctions) are cached for a day.
 //   - Optional rate limiting through a Workers Rate Limiting binding named
 //     RATE_LIMITER (see Cloudflare's docs for the wrangler configuration).
 //
@@ -194,7 +195,50 @@ async function readPoints(request, origin) {
 // server can answer 200 with an HTML/XML error page or a JSON "remark" (e.g.
 // query timed out); both count as a failure and the next server is tried.
 // Returns { data } or { failure }.
+//
+// Answers are kept for a day (Cloudflare's Cache API, per data centre): road
+// data hardly changes, and the same stretch is asked for again by the same
+// rider next time or by a group on the same road. Failures are never cached.
+const OVERPASS_CACHE_S = 86400;
+async function overpassCacheKey(query) {
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(query),
+  );
+  const hex = [...new Uint8Array(hash)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return new Request(`https://overpass-cache.invalid/${hex}`);
+}
 async function askOverpass(query) {
+  const cache = globalThis.caches?.default;
+  let key = null;
+  if (cache) {
+    try {
+      key = await overpassCacheKey(query);
+      const hit = await cache.match(key);
+      if (hit) return { data: await hit.json() };
+    } catch {
+      key = null; // the cache must never break a lookup
+    }
+  }
+  const result = await askOverpassLive(query);
+  if (cache && key && result.data) {
+    try {
+      await cache.put(
+        key,
+        new Response(JSON.stringify(result.data), {
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": `public, max-age=${OVERPASS_CACHE_S}`,
+          },
+        }),
+      );
+    } catch {}
+  }
+  return result;
+}
+async function askOverpassLive(query) {
   let failure = "";
   for (const endpoint of OVERPASS) {
     const host = new URL(endpoint).host;
@@ -238,6 +282,17 @@ async function askOverpass(query) {
   return { failure };
 }
 
+// A wide search around the rider is snapped to a grid and widened by the most
+// the snapping can move it, so riders on the same road ask the very same
+// question and share one cached answer. Returns { points, radius }.
+function snapSearch(points, radius, stepDeg) {
+  if (radius <= 100) return { points, radius };
+  const snap = (v) => Math.round(v / stepDeg) * stepDeg;
+  return {
+    points: points.map(([la, lo]) => [snap(la), snap(lo)]),
+    radius: radius + Math.ceil((stepDeg / 2) * 111320 * Math.SQRT2),
+  };
+}
 const linePoints = (points) =>
   points.map(([la, lo]) => `${la.toFixed(5)},${lo.toFixed(5)}`).join(",");
 
@@ -254,7 +309,8 @@ async function maxSpeed(request, origin) {
   );
   // Tag filters first, `around` last: Overpass then uses its tag index. (A key
   // regex like [~"maxspeed"~"."] scans everything and times out.)
-  const near = `(around:${radius},${linePoints(points)})`;
+  const wide = snapSearch(points, radius, 0.005);
+  const near = `(around:${wide.radius},${linePoints(wide.points)})`;
   const query = `[out:json][timeout:25];(way["highway"]["maxspeed"]${near};way["highway"]["zone:maxspeed"]${near};);out tags geom ${MAX_SPEED_WAYS};`;
   const { data, failure } = await askOverpass(query);
   if (!data)
@@ -625,7 +681,8 @@ async function speedCameras(request, origin) {
     5000,
     Math.max(40, Math.round(Number(body?.radius) || 40)),
   );
-  const near = `(around:${radius},${linePoints(points)})`;
+  const wide = snapSearch(points, radius, 0.01);
+  const near = `(around:${Math.min(5000, wide.radius)},${linePoints(wide.points)})`;
   const query = `[out:json][timeout:25];(node["highway"="speed_camera"]${near};node["enforcement"="maxspeed"]${near};);out;`;
   const { data, failure } = await askOverpass(query);
   if (!data)
