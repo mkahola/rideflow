@@ -3349,11 +3349,18 @@ function onNavPosition(pos) {
     lat,
     lon,
   });
-  showSpeedLimit(
-    offRouteActive ? null : speedLimitAt(speedLimits, along),
-    inFinland(markerCoordinate[1], markerCoordinate[0]),
-  );
-  updateCameraWarnings(offRouteActive ? null : along);
+  if (offRouteActive) {
+    // Off the route the route data says nothing: look the roads and cameras
+    // up around the rider, as when riding without navigation.
+    updateIdleSpeedLimit(lat, lon, pos.coords.heading, pos.coords.speed);
+    updateIdleCameras(lat, lon, pos.coords.heading, pos.coords.speed);
+  } else {
+    showSpeedLimit(
+      speedLimitAt(speedLimits, along),
+      inFinland(markerCoordinate[1], markerCoordinate[0]),
+    );
+    updateCameraWarnings(along);
+  }
   updateTrafficWarnings(offRouteActive ? null : along);
   updatePaceNotes(offRouteActive ? null : along, pos.coords.speed);
   const routeLength = routeCumulative[routeCumulative.length - 1] || 0;
