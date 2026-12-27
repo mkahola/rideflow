@@ -136,32 +136,63 @@ export function finlandCells() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Keep a cooldown per public Overpass instance when it asks us to slow down.
+const endpointCooldownUntil = new Map();
+function retryAfterMs(response) {
+  const value = response.headers.get("retry-after");
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+}
+
 // One Overpass question, over the servers in turn, a few rounds.
 async function ask(
   query,
-  { endpoints, fetchImpl, retries = 3, waitMs = 5000 },
+  { endpoints, fetchImpl, retries = 6, waitMs = 5000 },
 ) {
   let last = "";
   for (let round = 0; round < retries; round++) {
     if (round) await sleep(waitMs * round);
     for (const endpoint of endpoints) {
+      const remaining = (endpointCooldownUntil.get(endpoint) ?? 0) - Date.now();
+      if (remaining > 0) await sleep(remaining);
       try {
         const res = await fetchImpl(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: `data=${encodeURIComponent(query)}`,
         });
-        if (!res.ok) throw Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          const error = Error(`HTTP ${res.status}`);
+          error.status = res.status;
+          if (res.status === 429 || res.status === 503) {
+            retryableServerError = true;
+            const serverDelay = retryAfterMs(res),
+              fallbackDelay = Math.min(60_000, waitMs * 2 ** (round + 1));
+            endpointCooldownUntil.set(
+              endpoint,
+              Date.now() + (serverDelay ?? fallbackDelay),
+            );
+          }
+          throw error;
+        }
+
         const data = JSON.parse(await res.text());
         if (data.remark && !(data.elements || []).length)
           throw Error(String(data.remark).slice(0, 80));
         return data;
       } catch (err) {
-        last = `${new URL(endpoint).host}: ${err.message}`;
+        if (err.status === 429 || err.status === 503)
+          retryableServerError = true;
+         last = `${new URL(endpoint).host}: ${err.message}`;
       }
     }
   }
-  throw Error(last);
+  const error = Error(last);
+  error.retryableServerError = retryableServerError;
+  throw error;
 }
 
 // A cell that is too big for one answer is asked as its four quarters.
@@ -196,7 +227,7 @@ export async function buildRoadData({
   cells = finlandCells(),
   delayMs = 1000,
   log = () => {},
-  retries = 3,
+  retries = 6,
   waitMs = 5000,
 }) {
   const month = date.getUTCMonth(),

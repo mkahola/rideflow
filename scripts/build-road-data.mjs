@@ -19,7 +19,7 @@ const opt = (name, fallback) => {
 };
 const endpoints = opt(
   "overpass",
-  "https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter,https://private.coffee/api/interpreter",
+  "https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter",
 "
 ).split(",");
 const date = opt("date") ? new Date(`${opt("date")}T03:00:00Z`) : new Date();
@@ -30,7 +30,7 @@ try {
     out: opt("out", "road-data"),
     date,
     endpoints,
-    delayMs: Number(opt("delay", 10000)),
+    delayMs: Number(opt("delay", 1000)),
     ...(only ? { cells: only } : {}),
     log: (line) => console.log(line),
   });
