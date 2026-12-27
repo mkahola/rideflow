@@ -8,6 +8,7 @@
 //   POST /cameras                 (fixed speed cameras near a route, OpenStreetMap)
 //   POST /lanes                   (turn:lanes of the road before a turn, OpenStreetMap)
 //   POST /junctions               (roads meeting at each turn, for the rally roadbook tulips)
+//   POST /fuel                    (fuel stations in a map box, OpenStreetMap; cached)
 //   GET  /traffic?lang=fi|en      (accidents, closures and hazards, Digitraffic / Fintraffic)
 //   GET  /tiles/{z}/{x}/{y}.png   (National Land Survey of Finland map tiles)
 //
@@ -15,7 +16,7 @@
 //   - Only the configured origins may call it (ALLOWED_ORIGINS, comma separated).
 //   - Only those three paths and only whitelisted query parameters are forwarded.
 //   - Directions bodies are size- and waypoint-limited.
-//   - Overpass answers (limits, cameras, lanes, junctions) are cached for a day.
+//   - Overpass answers (limits, cameras, fuel, lanes, junctions) are cached for a day.
 //   - Optional rate limiting through a Workers Rate Limiting binding named
 //     RATE_LIMITER (see Cloudflare's docs for the wrangler configuration).
 //
@@ -674,6 +675,53 @@ async function roadbookJunctions(request, origin) {
   return json(200, { junctions }, origin);
 }
 
+// Fuel stations in the map box { south, west, north, east }. The box is grown
+// outwards to a 0.05° grid (about 5 km) so everyone looking at the same area
+// asks the same question and shares one cached answer; the app only ever gets
+// a bigger box than it asked for. Same query as overpassFuelQuery in the app.
+const FUEL_GRID_DEG = 0.05,
+  FUEL_MAX_LAT_DEG = 1.5,
+  FUEL_MAX_LON_DEG = 3;
+async function fuelStations(request, origin) {
+  const raw = await request.text();
+  let box;
+  try {
+    box = JSON.parse(raw);
+  } catch {}
+  const { south, west, north, east } = box ?? {};
+  const ok =
+    raw.length <= MAX_BODY_BYTES &&
+    [south, west, north, east].every(Number.isFinite) &&
+    Math.abs(south) <= 90 &&
+    Math.abs(north) <= 90 &&
+    Math.abs(west) <= 180 &&
+    Math.abs(east) <= 180 &&
+    north > south &&
+    east > west &&
+    north - south <= FUEL_MAX_LAT_DEG &&
+    east - west <= FUEL_MAX_LON_DEG;
+  if (!ok)
+    return json(
+      400,
+      { error: { message: "Provide a map box { south, west, north, east }." } },
+      origin,
+    );
+  const down = (v) => Math.floor(v / FUEL_GRID_DEG) * FUEL_GRID_DEG,
+    up = (v) => Math.ceil(v / FUEL_GRID_DEG) * FUEL_GRID_DEG;
+  const b = [down(south), down(west), up(north), up(east)]
+    .map((v) => +v.toFixed(5))
+    .join(",");
+  const query = `[out:json][timeout:25];nwr["amenity"="fuel"]["fuel:octane_95"="yes"]["fuel:octane_98"="yes"]["fuel:diesel"="yes"](${b});out center tags 600;`;
+  const { data, failure } = await askOverpass(query);
+  if (!data)
+    return json(
+      502,
+      { error: { message: `Overpass failed. ${failure}` } },
+      origin,
+    );
+  return json(200, { elements: data.elements || [] }, origin);
+}
+
 async function speedCameras(request, origin) {
   const { points, body, error } = await readPoints(request, origin);
   if (error) return error;
@@ -1024,6 +1072,8 @@ export default {
       return maxSpeed(request, origin);
     if (request.method === "POST" && url.pathname === "/cameras")
       return speedCameras(request, origin);
+    if (request.method === "POST" && url.pathname === "/fuel")
+      return fuelStations(request, origin);
     if (request.method === "POST" && url.pathname === "/lanes")
       return turnLanes(request, origin);
     if (request.method === "POST" && url.pathname === "/junctions")

@@ -1061,3 +1061,58 @@ test("overpass failures are not cached", async () => {
     delete globalThis.caches;
   }
 });
+
+const fuelReq = (body) =>
+  new Request("https://w.example/fuel", {
+    method: "POST",
+    headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+test("fuel: the box grows to a grid, the answer is cached and shared", async () => {
+  const cache = fakeCache();
+  globalThis.caches = cache;
+  try {
+    const queries = [];
+    globalThis.fetch = async (u, init) => {
+      queries.push(decodeURIComponent(String(init.body)));
+      return overpassJson([
+        {
+          type: "node",
+          id: 1,
+          lat: 60.21,
+          lon: 24.91,
+          tags: { amenity: "fuel", name: "Neste" },
+        },
+      ]);
+    };
+    const box = { south: 60.171, west: 24.862, north: 60.23, east: 24.95 };
+    const a = await worker.fetch(fuelReq(box), env());
+    assert.equal(a.status, 200);
+    assert.equal((await a.json()).elements[0].id, 1);
+    assert.match(queries[0], /\(60\.15,24\.85,60\.25,24\.95\)/);
+    // a slightly different view in the same grid cells: no new query
+    await worker.fetch(fuelReq({ ...box, south: 60.18, east: 24.94 }), env());
+    assert.equal(queries.length, 1);
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test("fuel: rejects bad or huge boxes and failures answer 502", async () => {
+  for (const bad of [
+    {},
+    { south: 60, west: 24, north: 59, east: 25 },
+    { south: 50, west: 10, north: 70, east: 30 },
+    { south: "60", west: 24, north: 61, east: 25 },
+  ]) {
+    const res = await worker.fetch(fuelReq(bad), env());
+    assert.equal(res.status, 400);
+  }
+  globalThis.fetch = async () => new Response("busy", { status: 429 });
+  const res = await worker.fetch(
+    fuelReq({ south: 60, west: 24, north: 60.1, east: 24.1 }),
+    env(),
+  );
+  assert.equal(res.status, 502);
+});

@@ -322,6 +322,22 @@ globalThis.fetch = async (url, opts) => {
       json: async () => JSON.parse(body),
     };
   }
+  if (String(url).endsWith("/fuel"))
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        elements: [
+          {
+            type: "node",
+            id: 7,
+            lat: 60.0,
+            lon: 24.04,
+            tags: { brand: "Neste" },
+          },
+        ],
+      }),
+    };
   if (String(url).endsWith("/lanes"))
     return { ok: true, status: 200, json: async () => ({ lanes: null }) };
   if (String(url).endsWith("/cameras"))

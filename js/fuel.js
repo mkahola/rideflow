@@ -3,6 +3,7 @@
 // generic fuel station sign. Tapping one asks whether to navigate there.
 import {
   FUEL_BRAND_NAMES,
+  ORS_PROXY,
   FUEL_LOGOS,
   FUEL_MAX_SHOWN,
   FUEL_MIN_ZOOM,
@@ -21,6 +22,21 @@ function fuelHtml(f) {
   return `<img src="${FUEL_LOGOS[f.brand] || FUEL_LOGOS.other}" width="34" height="34" alt="" draggable="false">`;
 }
 async function fetchFuelStations(bounds) {
+  // The Worker keeps the answer for a day; an older Worker (no /fuel) or a
+  // failure falls back to asking Overpass directly.
+  try {
+    const res = await timedFetch(`${ORS_PROXY}/fuel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        south: bounds.getSouth(),
+        west: bounds.getWest(),
+        north: bounds.getNorth(),
+        east: bounds.getEast(),
+      }),
+    });
+    if (res.ok) return fuelFromOverpass(await res.json());
+  } catch {}
   const body = `data=${encodeURIComponent(
     overpassFuelQuery({
       south: bounds.getSouth(),

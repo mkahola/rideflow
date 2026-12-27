@@ -183,6 +183,10 @@ app warns 200 m before each camera and again when it is there, by voice and with
 the turn instruction bar that goes away once the camera has been passed. The
 Worker needs the new `/cameras` endpoint (`worker/ors-proxy.js`).
 
+Fuel stations are asked from the Worker's `/fuel` endpoint (a map box, grown to a
+0.05° grid); the Worker caches Overpass answers for 24 hours. An older Worker
+without `/fuel` makes the app ask Overpass directly.
+
 Try it on Kehä III: `npm run try:speedlimits` also lists the cameras on the road
 and replays a ride past them (`-- --speed 100`, `-- --no-cameras`).
 
