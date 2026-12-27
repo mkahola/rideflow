@@ -8,7 +8,7 @@
 //
 // Options: --out DIR (default road-data), --cells ID,ID (default: all of
 // Finland, about 700), --overpass URL[,URL] (default the public servers),
-// --delay MS between requests (default 1000), --date YYYY-MM-DD (the season
+// --delay MS least gap between requests (default 3000; it widens by itself when a server says 429), --date YYYY-MM-DD (the season
 // to resolve; default today).
 import { buildRoadData } from "./lib/roaddata-build.mjs";
 
@@ -19,9 +19,7 @@ const opt = (name, fallback) => {
 };
 const endpoints = opt(
   "overpass",
-//  "https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter",
   "https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter",
-"
 ).split(",");
 const date = opt("date") ? new Date(`${opt("date")}T03:00:00Z`) : new Date();
 const only = opt("cells")?.split(",");
@@ -31,7 +29,7 @@ try {
     out: opt("out", "road-data"),
     date,
     endpoints,
-    delayMs: Number(opt("delay", 1000)),
+    delayMs: Number(opt("delay", 3000)),
     ...(only ? { cells: only } : {}),
     log: (line) => console.log(line),
   });

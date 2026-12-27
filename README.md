@@ -215,8 +215,9 @@ One-time setup:
    from the Actions tab. After that it runs by itself at 03:00 UTC on the first of
    every month (`.github/workflows/road-data.yml`).
 
-The build takes about an hour or two (about 1100 cells, two Overpass requests
-each). It fails, and uploads nothing, when any cell cannot be built. Try a few
+The build takes a few hours (about 1100 cells, one Overpass request each, at least
+3 s apart; a server that answers 429 is left alone for its Retry-After time, the
+gap widens by itself, and cells that failed are tried again after the others). It fails, and uploads nothing, when any cell cannot be built. Try a few
 cells locally: `node scripts/build-road-data.mjs --out /tmp/rd --cells 300_62,300_63`
 (cell ids are `floor(lat / 0.2)_floor(lon / 0.4)`; Helsinki is `300_62`).
 

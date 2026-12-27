@@ -91,7 +91,7 @@ test("simplifyLine drops points within 2 m of the line and keeps the corner", ()
   assert.deepEqual(out, [line[0], line[2], line[3]]);
 });
 
-// A fake Overpass: ways along a road in cell 300_62, one camera, nothing elsewhere
+// A fake Overpass: a road in cell 300_62 and a camera 1 km north of it
 function fakeOverpass({ failFirstBig = false } = {}) {
   let calls = 0;
   const road = {
@@ -108,34 +108,34 @@ function fakeOverpass({ failFirstBig = false } = {}) {
       { lat: 60.1, lon: 25.0 },
     ],
   };
+  const camera = {
+    type: "node",
+    id: 5,
+    lat: 60.11,
+    lon: 24.91,
+    tags: { highway: "speed_camera", maxspeed: "80" },
+  };
   const fetchImpl = async (url, init) => {
     calls++;
     const q = decodeURIComponent(String(init.body));
     const m = /\(([\d.]+),([\d.]+),([\d.]+),([\d.]+)\)/.exec(q);
     const [s, w, n, e] = m.slice(1).map(Number);
     if (failFirstBig && n - s > 0.15)
-      return new Response("busy", { status: 504 });
+      return new Response(
+        JSON.stringify({
+          elements: [],
+          remark: "runtime error: Query timed out",
+        }),
+      );
     const inside = (lat, lon) => lat >= s && lat <= n && lon >= w && lon <= e;
-    const touches = road.geometry.some((g) => inside(g.lat, g.lon));
-    const elements = q.includes('"speed_camera"')
-      ? inside(60.11, 24.91)
-        ? [
-            {
-              type: "node",
-              id: 5,
-              lat: 60.11,
-              lon: 24.91,
-              tags: { highway: "speed_camera", maxspeed: "80" },
-            },
-          ]
-        : []
-      : touches
-        ? [road]
-        : [];
+    const elements = [];
+    if (road.geometry.some((g) => inside(g.lat, g.lon))) elements.push(road);
+    if (inside(camera.lat, camera.lon)) elements.push(camera);
     return new Response(JSON.stringify({ elements }));
   };
   return { fetchImpl, calls: () => calls };
 }
+const noSleep = () => Promise.resolve();
 const ENDPOINTS = ["https://overpass.test/api/interpreter"];
 
 test("build: writes gzipped cells and a manifest; the season is resolved", async () => {
@@ -148,6 +148,7 @@ test("build: writes gzipped cells and a manifest; the season is resolved", async
     fetchImpl: fake.fetchImpl,
     cells: ["300_62", "300_63", "301_62"],
     delayMs: 0,
+    sleepImpl: noSleep,
   });
   assert.equal(manifest.month, "2027-01");
   assert.deepEqual(manifest.covered, ["300_62", "300_63", "301_62"]);
@@ -175,8 +176,9 @@ test("build: a cell too big for one answer is asked as quarters", async () => {
     fetchImpl: fake.fetchImpl,
     cells: ["300_62"],
     delayMs: 0,
-    retries: 1,
-    waitMs: 0,
+    sleepImpl: noSleep,
+    extraPasses: 0,
+    maxAttempts: 2,
   });
   assert.equal(manifest.cells["300_62"].ways, 1);
   const cell = decodeCell(
@@ -197,8 +199,9 @@ test("build: any failed cell fails the build and leaves no manifest", async () =
       fetchImpl: async () => new Response("no", { status: 429 }),
       cells: ["300_62"],
       delayMs: 0,
-      retries: 1,
-      waitMs: 0,
+      sleepImpl: noSleep,
+      extraPasses: 0,
+      maxAttempts: 2,
     }),
     /1 cells failed/,
   );
@@ -237,6 +240,7 @@ test("road data: a route gets the ways near it and the cameras on it", async () 
     fetchImpl: fake.fetchImpl,
     cells: ["300_62", "300_63"],
     delayMs: 0,
+    sleepImpl: noSleep,
   });
   const { fetchImpl } = await serve(out);
   const data = createRoadData({ base: "https://w/roaddata", fetchImpl });
@@ -274,6 +278,7 @@ test("road data: abroad, a stale manifest and a failed download all answer null"
     fetchImpl: fakeOverpass().fetchImpl,
     cells: ["300_62"],
     delayMs: 0,
+    sleepImpl: noSleep,
   });
   const fresh = await serve(out);
   const data = createRoadData({

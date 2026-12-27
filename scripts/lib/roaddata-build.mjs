@@ -8,6 +8,7 @@ import {
   inFinland,
   parseMaxspeed,
 } from "../../js/nav-core.js";
+import { createOverpassClient } from "./overpass-client.mjs";
 import {
   ROAD_LAT_STEP,
   ROAD_LON_STEP,
@@ -113,6 +114,10 @@ export function cellData(wayData, cameraData, month) {
 const boxText = (b) => [b.south, b.west, b.north, b.east].join(",");
 export const waysQuery = (b) =>
   `[out:json][timeout:180][maxsize:1073741824];(way["highway"]["maxspeed"](${boxText(b)});way["highway"]["zone:maxspeed"](${boxText(b)});way["highway"]["maxspeed:conditional"](${boxText(b)}););out tags geom;`;
+// Ways and cameras of a cell in one request (the ways first, the cameras
+// after them; the elements come back in that order).
+export const cellQuery = (b) =>
+  `[out:json][timeout:180][maxsize:1073741824];(way["highway"]["maxspeed"](${boxText(b)});way["highway"]["zone:maxspeed"](${boxText(b)});way["highway"]["maxspeed:conditional"](${boxText(b)}););out tags geom;(node["highway"="speed_camera"](${boxText(b)});node["enforcement"="maxspeed"](${boxText(b)}););out;`;
 export const camerasQuery = (b) =>
   `[out:json][timeout:60];(node["highway"="speed_camera"](${boxText(b)});node["enforcement"="maxspeed"](${boxText(b)}););out;`;
 
@@ -136,71 +141,13 @@ export function finlandCells() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Keep a cooldown per public Overpass instance when it asks us to slow down.
-const endpointCooldownUntil = new Map();
-function retryAfterMs(response) {
-  const value = response.headers.get("retry-after");
-  if (!value) return null;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-  const date = Date.parse(value);
-  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
-}
-
-// One Overpass question, over the servers in turn, a few rounds.
-async function ask(
-  query,
-  { endpoints, fetchImpl, retries = 6, waitMs = 50000 },
-) {
-  let last = "";
-  for (let round = 0; round < retries; round++) {
-    if (round) await sleep(waitMs * round);
-    for (const endpoint of endpoints) {
-      const remaining = (endpointCooldownUntil.get(endpoint) ?? 0) - Date.now();
-      if (remaining > 0) await sleep(remaining);
-      try {
-        const res = await fetchImpl(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: `data=${encodeURIComponent(query)}`,
-        });
-        if (!res.ok) {
-          const error = Error(`HTTP ${res.status}`);
-          error.status = res.status;
-          if (res.status === 429 || res.status === 503) {
-            retryableServerError = true;
-            const serverDelay = retryAfterMs(res),
-              fallbackDelay = Math.min(60_000, waitMs * 2 ** (round + 1));
-            endpointCooldownUntil.set(
-              endpoint,
-              Date.now() + (serverDelay ?? fallbackDelay),
-            );
-          }
-          throw error;
-        }
-
-        const data = JSON.parse(await res.text());
-        if (data.remark && !(data.elements || []).length)
-          throw Error(String(data.remark).slice(0, 80));
-        return data;
-      } catch (err) {
-        if (err.status === 429 || err.status === 503)
-          retryableServerError = true;
-         last = `${new URL(endpoint).host}: ${err.message}`;
-      }
-    }
-  }
-  const error = Error(last);
-  error.retryableServerError = retryableServerError;
-  throw error;
-}
-
-// A cell that is too big for one answer is asked as its four quarters.
-async function askBox(makeQuery, box, options, depth = 0) {
+// A cell that is too big for one answer (and only then: a busy server is waited
+// for, not answered with four times as many questions) is asked as quarters.
+async function askBox(client, makeQuery, box, depth = 0) {
   try {
-    return await ask(makeQuery(box), options);
+    return await client.ask(makeQuery(box));
   } catch (err) {
-    if (depth >= 2) throw err;
+    if (!err.tooBig || depth >= 2) throw err;
     const midLat = (box.south + box.north) / 2,
       midLon = (box.west + box.east) / 2,
       merged = { elements: [] };
@@ -211,27 +158,37 @@ async function askBox(makeQuery, box, options, depth = 0) {
       { ...box, south: midLat, west: midLon },
     ])
       merged.elements.push(
-        ...(await askBox(makeQuery, q, options, depth + 1)).elements,
+        ...(await askBox(client, makeQuery, q, depth + 1)).elements,
       );
     return merged;
   }
 }
 
-// Writes <out>/cells/<id>.json.gz and <out>/manifest.json. Throws when any
-// cell could not be built: a half-built country must not replace a good one.
+// Writes <out>/cells/<id>.json.gz and <out>/manifest.json. Cells that fail are
+// asked again after the others (a busy server is often free later); the build
+// throws when some still fail: a half-built country must not replace a good one.
 export async function buildRoadData({
   out,
   date = new Date(),
   endpoints,
   fetchImpl = fetch,
   cells = finlandCells(),
-  delayMs = 1000,
+  delayMs = 3000, // least gap between two Overpass requests
+  maxAttempts = 12,
+  extraPasses = 3, // rounds over the failed cells
+  passWaitMs = 120000,
+  sleepImpl = sleep,
   log = () => {},
-  retries = 6,
-  waitMs = 50000,
 }) {
   const month = date.getUTCMonth(),
-    options = { endpoints, fetchImpl, retries, waitMs };
+    client = createOverpassClient({
+      endpoints,
+      fetchImpl,
+      gapMs: delayMs,
+      maxAttempts,
+      sleep: sleepImpl,
+      log,
+    });
   const dir = path.join(out, "cells");
   await rm(out, { recursive: true, force: true });
   await mkdir(dir, { recursive: true });
@@ -243,47 +200,61 @@ export async function buildRoadData({
     covered: [],
     cells: {},
   };
-  const failed = [];
-  for (const [n, id] of cells.entries()) {
+  async function buildCell(id) {
     const box = roadCellBounds(id);
-    try {
-      const wayData = await askBox(waysQuery, box, options);
-      await sleep(delayMs);
-      const cameraData = await askBox(camerasQuery, box, options);
-      const { ways, cameras: all } = cellData(wayData, cameraData, month);
-      // a camera belongs to the one cell it stands in
-      const cameras = all.filter(
-        (c) =>
-          c.lat >= box.south &&
-          c.lat < box.north &&
-          c.lon >= box.west &&
-          c.lon < box.east,
-      );
-      manifest.covered.push(id);
-      if (ways.length || cameras.length) {
-        const bytes = gzipSync(JSON.stringify(encodeCell(id, ways, cameras)), {
-          level: 9,
-        });
-        await writeFile(path.join(dir, `${id}.json.gz`), bytes);
-        manifest.cells[id] = {
-          ways: ways.length,
-          cameras: cameras.length,
-          bytes: bytes.length,
-        };
-      }
-      log(
-        `${n + 1}/${cells.length} ${id}: ${ways.length} ways, ${cameras.length} cameras`,
-      );
-    } catch (err) {
-      failed.push(`${id}: ${err.message}`);
-      log(`${n + 1}/${cells.length} ${id} FAILED ${err.message}`);
-    }
-    await sleep(delayMs);
-  }
-  if (failed.length)
-    throw Error(
-      `${failed.length} cells failed:\n${failed.slice(0, 20).join("\n")}`,
+    // ways and cameras in one request: half the load on the servers
+    const data = await askBox(client, cellQuery, box);
+    const { ways, cameras: all } = cellData(data, data, month);
+    // a camera belongs to the one cell it stands in
+    const cameras = all.filter(
+      (c) =>
+        c.lat >= box.south &&
+        c.lat < box.north &&
+        c.lon >= box.west &&
+        c.lon < box.east,
     );
+    manifest.covered.push(id);
+    if (ways.length || cameras.length) {
+      const bytes = gzipSync(JSON.stringify(encodeCell(id, ways, cameras)), {
+        level: 9,
+      });
+      await writeFile(path.join(dir, `${id}.json.gz`), bytes);
+      manifest.cells[id] = {
+        ways: ways.length,
+        cameras: cameras.length,
+        bytes: bytes.length,
+      };
+    }
+    return `${ways.length} ways, ${cameras.length} cameras`;
+  }
+  let todo = cells,
+    errors = new Map();
+  for (let pass = 0; todo.length && pass <= extraPasses; pass++) {
+    if (pass) {
+      log(`Pass ${pass + 1}: ${todo.length} cells to try again`);
+      await sleepImpl(passWaitMs);
+    }
+    const failed = [];
+    for (const [n, id] of todo.entries()) {
+      try {
+        log(`${n + 1}/${todo.length} ${id}: ${await buildCell(id)}`);
+        errors.delete(id);
+      } catch (err) {
+        failed.push(id);
+        errors.set(id, err.message);
+        log(`${n + 1}/${todo.length} ${id} FAILED ${err.message}`);
+      }
+    }
+    todo = failed;
+  }
+  if (todo.length)
+    throw Error(
+      `${todo.length} cells failed:\n${todo
+        .slice(0, 20)
+        .map((id) => `${id}: ${errors.get(id)}`)
+        .join("\n")}`,
+    );
+  manifest.covered.sort();
   // the manifest goes in last (and is the file the app reads first)
   await writeFile(path.join(out, "manifest.tmp"), JSON.stringify(manifest));
   await rename(path.join(out, "manifest.tmp"), path.join(out, "manifest.json"));
