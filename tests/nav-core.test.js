@@ -1732,3 +1732,65 @@ test("nextChunkIndex: the part under the rider, then ahead, then behind", () => 
   assert.equal(nextChunkIndex([4, 2, 7], 0), 2);
   assert.equal(nextChunkIndex([], 0), null);
 });
+
+import { loadRouteParts } from "../js/nav-core.js";
+const noWait = () => Promise.resolve();
+test("loadRouteParts: several parts in flight, nearest ahead first", async () => {
+  let inFlight = 0,
+    peak = 0;
+  const order = [];
+  const failed = await loadRouteParts({
+    count: 8,
+    along: () => 3 * 8000, // the rider is in part 3
+    concurrency: 3,
+    wait: noWait,
+    work: async (i) => {
+      order.push(i);
+      peak = Math.max(peak, ++inFlight);
+      await new Promise((r) => setImmediate(r));
+      inFlight--;
+    },
+  });
+  assert.equal(failed, 0);
+  assert.equal(peak, 3);
+  assert.deepEqual(order.slice(0, 3), [3, 4, 5]); // ahead first, then 6, 7, behind
+  assert.deepEqual([...order].sort(), [0, 1, 2, 3, 4, 5, 6, 7]);
+});
+
+test("loadRouteParts: a failed part is asked again in a later round", async () => {
+  const tries = new Map();
+  const failed = await loadRouteParts({
+    count: 4,
+    wait: noWait,
+    work: async (i) => {
+      tries.set(i, (tries.get(i) ?? 0) + 1);
+      if (i === 2 && tries.get(i) < 3) throw Error("busy");
+    },
+  });
+  assert.equal(failed, 0);
+  assert.equal(tries.get(2), 3);
+  const never = await loadRouteParts({
+    count: 3,
+    wait: noWait,
+    rounds: 2,
+    work: async (i) => {
+      if (i === 1) throw Error("down");
+    },
+  });
+  assert.equal(never, 1);
+});
+
+test("loadRouteParts: stops with null when the route changed", async () => {
+  let calls = 0,
+    current = true;
+  const r = await loadRouteParts({
+    count: 20,
+    wait: noWait,
+    isCurrent: () => current,
+    work: async () => {
+      if (++calls === 4) current = false;
+    },
+  });
+  assert.equal(r, null);
+  assert.ok(calls < 10);
+});

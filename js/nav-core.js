@@ -769,6 +769,62 @@ export function nextChunkIndex(pending, along, chunkM = SPEED_CHUNK_M) {
   return ahead !== Infinity ? ahead : behind >= 0 ? behind : null;
 }
 
+// Looks up the parts of a route, several at a time (`concurrency` requests in
+// flight): each free lane takes the part nearest ahead of the rider
+// (nextChunkIndex), a part that fails is asked again in a later round (growing
+// wait) and `progress()` is called now and then. `work(i)` throws on failure.
+// Returns how many parts never worked, or null when `isCurrent()` says the
+// route changed meanwhile.
+export async function loadRouteParts({
+  count,
+  work,
+  isCurrent = () => true,
+  progress = () => {},
+  along = () => 0,
+  concurrency = 3,
+  rounds = 5,
+  pauseMs = 150, // be gentle on the service
+  roundWaitMs = 5000,
+  wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+  now = Date.now,
+}) {
+  let todo = new Set(Array.from({ length: count }, (_, i) => i)),
+    lastProgress = 0,
+    stale = false;
+  for (let round = 0; todo.size && round < rounds; round++) {
+    if (round) await wait(round * roundWaitMs);
+    const failed = new Set(),
+      waiting = new Set(todo);
+    const lane = async () => {
+      while (waiting.size && !stale) {
+        const i = nextChunkIndex([...waiting], along());
+        waiting.delete(i);
+        try {
+          await work(i);
+          todo.delete(i);
+        } catch {
+          failed.add(i);
+        }
+        if (!isCurrent()) {
+          stale = true;
+          return;
+        }
+        if (now() - lastProgress > 3000) {
+          lastProgress = now();
+          progress();
+        }
+        await wait(pauseMs);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, waiting.size) }, lane),
+    );
+    if (stale) return null;
+    todo = failed;
+  }
+  return todo.size;
+}
+
 // Matches the route against OSM ways ({ s: maxspeed tag, g: [[lat, lon], ...] })
 // and returns run-length limits [[startMeters, limitKmh | 0], ...]
 // (0 = unknown). A way only counts when it is close to the route and runs in
