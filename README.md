@@ -149,10 +149,11 @@ URL. The unit tests run it against a fake network (`tests/try-speedlimits.test.j
 
 - Routing uses the ORS `driving-car` profile. ORS has no motorcycle profile, so
   there is no "curvy roads" option; avoid-highways/tolls/ferries are supported.
-- Leaflet and the rotation plugin load from unpkg without Subresource
-  Integrity hashes. Pin the plugin version and add `integrity` attributes (or
-  self-host the files and list them in `sw.js`) before relying on this in
-  production.
+- Leaflet 1.9.4 and the rotation plugin (leaflet-rotate 0.3.0) are served from
+  `vendor/` on the app's own host (listed in `sw.js`), so starting the app does
+  not depend on a CDN. The 3D map library (MapLibre) still loads from unpkg,
+  but only when the 3D map is first used. To update a library, replace its
+  files in `vendor/` and bump `VERSION` in `sw.js`.
 - Heading-up map rotation depends on the `leaflet-rotate` plugin exposing
   `map.setHeading`; if it does not, the map simply stays north-up.
 - Bump `VERSION` in `sw.js` whenever a cached shell file changes.

@@ -16,6 +16,7 @@ const PUBLISH = [
   "css",
   "js",
   "assets",
+  "vendor",
 ];
 
 rmSync(out, { recursive: true, force: true });

@@ -28,11 +28,7 @@
       content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.de https://tiles.openfreemap.org https://ors-proxy.mika-kahola.workers.dev; connect-src 'self' https://ors-proxy.mika-kahola.workers.dev wss://ors-proxy.mika-kahola.workers.dev https://tiles.openfreemap.org https://unpkg.com https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee https://overpass.openstreetmap.fr https://maps.mail.ru; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Kafferacer — Motorcycle navigation</title>
-    <link rel="preconnect" href="https://unpkg.com" />
-    <link
-      rel="stylesheet"
-      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-    />
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
     <link rel="stylesheet" href="./css/app.css" />
   </head>
   <body>
@@ -601,8 +597,8 @@
         <div class="toast" id="toast"></div>
       </section>
     </main>
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="https://unpkg.com/@tomickigrzegorz/leaflet-rotate@0.3.0/dist/leaflet-rotate.umd.min.js"></script>
+    <script src="vendor/leaflet/leaflet.js"></script>
+    <script src="vendor/leaflet-rotate/leaflet-rotate.umd.min.js"></script>
     <script type="module" src="./js/app.js"></script>
     <script type="module" src="./js/segmented.js"></script>
   </body>

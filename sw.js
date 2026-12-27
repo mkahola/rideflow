@@ -1,7 +1,7 @@
 // RIDEFLOW service worker: offline app shell + a capped map-tile cache.
 // Routing and place search always go to the network (never cached).
 // Bump VERSION whenever a shell file changes so clients pick up the update.
-const VERSION = "v92";
+const VERSION = "v93";
 const SHELL_CACHE = `rideflow-shell-${VERSION}`;
 // New name on purpose: older versions stored tiles as opaque responses, and
 // browsers count every opaque response as several MB against the storage
@@ -23,6 +23,9 @@ const SHELL_FILES = [
   "./js/dom.js",
   "./js/zoom.js",
   "./js/net.js",
+  "./vendor/leaflet/leaflet.css",
+  "./vendor/leaflet/leaflet.js",
+  "./vendor/leaflet-rotate/leaflet-rotate.umd.min.js",
   "./js/roaddata.js",
   "./js/speech.js",
   "./js/fuel.js",
@@ -62,13 +65,11 @@ const SHELL_FILES = [
   "./assets/rideflow-icon-192.png",
   "./assets/rideflow-icon-512.png",
 ];
-// Cross-origin libraries are fetched with no-cors (like the <script> tags do),
-// so the cached copies are opaque but still usable offline.
-const CDN_FILES = [
-  "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
-  "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
-  "https://unpkg.com/@tomickigrzegorz/leaflet-rotate@0.3.0/dist/leaflet-rotate.umd.min.js",
-];
+// Cross-origin libraries to cache at install (fetched with no-cors, so the
+// cached copies are opaque but usable offline). Leaflet and its rotation
+// plugin are served from /vendor/ and are in SHELL_FILES; MapLibre (3D) is
+// loaded from unpkg only when it is first needed and is cached then.
+const CDN_FILES = [];
 const CDN_HOSTS = ["unpkg.com", "fonts.googleapis.com", "fonts.gstatic.com"];
 
 self.addEventListener("install", (event) => {
