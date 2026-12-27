@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: 22
       # Fails (and uploads nothing) when any cell could not be built.
-      - run: node scripts/build-road-data.mjs --out road-data
+      - run: node scripts/build-road-data.mjs --out road-data --delay 6000
       - name: Upload to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
