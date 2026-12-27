@@ -190,6 +190,36 @@ without `/fuel` makes the app ask Overpass directly.
 Try it on Kehä III: `npm run try:speedlimits` also lists the cameras on the road
 and replays a ride past them (`-- --speed 100`, `-- --no-cameras`).
 
+## Monthly road data (speed limits and cameras without live lookups)
+
+Looking up speed limits and cameras live from Overpass is slow and sometimes
+throttled. `scripts/build-road-data.mjs` therefore precomputes them for all of
+Finland as static files, once a month (Finland has summer and winter limits, and
+`maxspeed:conditional` clauses that name months are resolved for the month of
+the build). The country is cut into cells of 0.2 x 0.4 degrees (about 22 km);
+each cell is one gzipped JSON file with the ways that have a speed limit
+(geometry simplified to 2 m) and the cameras. `manifest.json` lists the cells.
+The Worker serves them from an R2 bucket (`/roaddata/manifest.json`,
+`/roaddata/cells/<id>.json.gz`), and the app (`js/roaddata.js`) uses them first
+for a route and for free riding. It falls back to the live lookups abroad, when
+a file is missing or fails to download, when there is no manifest, or when the
+data is older than 45 days (a missed monthly build).
+
+One-time setup:
+
+1. `npx wrangler r2 bucket create rideflow-roaddata` (the name in `worker/wrangler.jsonc`), then redeploy the Worker.
+2. In the Cloudflare dashboard create an R2 API token with Object Read & Write
+   for that bucket.
+3. In the GitHub repository add the secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+   `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` and run the **Road data** workflow once
+   from the Actions tab. After that it runs by itself at 03:00 UTC on the first of
+   every month (`.github/workflows/road-data.yml`).
+
+The build takes about an hour or two (about 1100 cells, two Overpass requests
+each). It fails, and uploads nothing, when any cell cannot be built. Try a few
+cells locally: `node scripts/build-road-data.mjs --out /tmp/rd --cells 300_62,300_63`
+(cell ids are `floor(lat / 0.2)_floor(lon / 0.4)`; Helsinki is `300_62`).
+
 ## Hosting on Cloudflare Pages
 
 The app is plain static files, so Cloudflare Pages can serve it straight from

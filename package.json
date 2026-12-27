@@ -6,6 +6,7 @@
     "test": "node --test",
     "serve": "npx serve .",
     "try:speedlimits": "node scripts/try-speedlimits.mjs",
+    "build:road-data": "node scripts/build-road-data.mjs",
     "build:pages": "node scripts/build-pages.mjs"
   }
 }

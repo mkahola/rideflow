@@ -83,6 +83,7 @@ import { createZoomMemory } from "./zoom.js";
 import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
 import { timedFetch } from "./net.js";
+import { createRoadData } from "./roaddata.js";
 import {
   LANE_FETCH_M,
   LANE_SHOW_M,
@@ -180,6 +181,17 @@ let stops = [
 let speedLimits = null,
   speedLimitLoad = 0;
 // Speed cameras along the route: [{ id, lat, lon, limit, along }]
+// Speed limits and cameras of Finland built once a month (js/roaddata.js);
+// every lookup below tries them first and asks the live services only when
+// they do not cover the place (abroad, missing, stale).
+const roadData = createRoadData({ base: `${ORS_PROXY}/roaddata` });
+roadData.manifest();
+let staticRoute = { coords: null, promise: null };
+const staticRoadData = (coords) => {
+  if (staticRoute.coords !== coords)
+    staticRoute = { coords, promise: roadData.forRoute(coords) };
+  return staticRoute.promise;
+};
 let idleCameras = []; // cameras around the rider while idling
 let cameras = null,
   cameraLoad = 0,
@@ -1915,7 +1927,9 @@ async function fetchIdleWays(lat, lon) {
   idleFetchBusy = true;
   idleFetchAt = [lon, lat];
   try {
-    idleWays = await fetchSpeedWays([[lat, lon]], IDLE_WAYS_RADIUS_M);
+    idleWays =
+      (await roadData.waysAround(lat, lon, IDLE_WAYS_RADIUS_M)) ??
+      (await fetchSpeedWays([[lat, lon]], IDLE_WAYS_RADIUS_M));
     idleFetchFailedAt = 0;
   } catch {
     idleFetchFailedAt = Date.now();
@@ -1928,7 +1942,9 @@ async function fetchIdleCameras(lat, lon) {
   idleCameraBusy = true;
   idleCameraAt = [lon, lat];
   try {
-    idleCameras = await fetchCameras([[lat, lon]], IDLE_CAMERA_RADIUS_M);
+    idleCameras =
+      (await roadData.camerasAround(lat, lon, IDLE_CAMERA_RADIUS_M)) ??
+      (await fetchCameras([[lat, lon]], IDLE_CAMERA_RADIUS_M));
     idleCameraFailedAt = 0;
     renderCameraIcons();
   } catch {
@@ -2845,6 +2861,18 @@ async function runLoadCameras() {
     chunks = speedQueryChunks(coords, cumulative),
     found = new Map(),
     place = () => placeCamerasOnRoute(coords, cumulative, [...found.values()]);
+  const monthly = await staticRoadData(coords);
+  if (serial !== cameraLoad) return null; // route changed meanwhile
+  if (monthly) {
+    for (const c of monthly.cameras) found.set(c.id, c);
+    const placed = place();
+    setCameras(placed);
+    console.info("[rideflow] speed cameras (monthly data)", {
+      found: found.size,
+      onRoute: placed.length,
+    });
+    return placed;
+  }
   const failed = await loadRouteParts({
     count: chunks.length,
     isCurrent: () => serial === cameraLoad,
@@ -2950,6 +2978,23 @@ async function runLoadSpeedLimits() {
     if (sign) sign.title = text;
   };
   setNote("Looking up speed limits…");
+  const monthly = await staticRoadData(coords);
+  if (serial !== speedLimitLoad) return null; // route changed meanwhile
+  if (monthly) {
+    ways.push(...monthly.ways);
+    speedLimits = compute();
+    const covered = speedLimits.some(([, kmh]) => kmh > 0);
+    setNote(
+      covered
+        ? "Speed limit from OpenStreetMap (monthly data)"
+        : "No speed limit data (OpenStreetMap) along this route",
+    );
+    console.info("[rideflow] speed limits (monthly data)", {
+      ways: ways.length,
+      covered,
+    });
+    return speedLimits;
+  }
   failed = await loadRouteParts({
     count: chunks.length,
     isCurrent: () => serial === speedLimitLoad,

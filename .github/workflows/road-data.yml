@@ -1,0 +1,42 @@
+# Builds the speed limits and speed cameras of Finland from OpenStreetMap on the
+# first day of every month (Finland has summer and winter limits) and puts them
+# in the R2 bucket the Worker serves them from. Run it by hand from the Actions
+# tab (Run workflow) the first time.
+#
+# Needs these repository secrets (Settings > Secrets and variables > Actions):
+#   R2_ACCOUNT_ID         Cloudflare account id
+#   R2_ACCESS_KEY_ID      an R2 API token (Object Read & Write on the bucket)
+#   R2_SECRET_ACCESS_KEY  its secret
+#   R2_BUCKET             bucket name, e.g. rideflow-roaddata
+name: Road data
+on:
+  schedule:
+    - cron: "0 3 1 * *"
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Fails (and uploads nothing) when any cell could not be built.
+      - run: node scripts/build-road-data.mjs --out road-data
+      - name: Upload to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          set -e
+          # cells first, the manifest last: the app only trusts what it lists
+          aws s3 sync road-data/cells "s3://$BUCKET/roaddata/cells" \
+            --endpoint-url "$ENDPOINT" --delete --only-show-errors \
+            --content-type application/json
+          aws s3 cp road-data/manifest.json "s3://$BUCKET/roaddata/manifest.json" \
+            --endpoint-url "$ENDPOINT" --only-show-errors \
+            --content-type application/json

@@ -1116,3 +1116,41 @@ test("fuel: rejects bad or huge boxes and failures answer 502", async () => {
   );
   assert.equal(res.status, 502);
 });
+
+test("roaddata: serves the manifest and gzipped cells from R2, nothing else", async () => {
+  const files = new Map([
+    ["roaddata/manifest.json", "{}"],
+    ["roaddata/cells/300_62.json.gz", "gz"],
+  ]);
+  const ROADDATA = {
+    get: async (key) =>
+      files.has(key) ? { body: files.get(key), httpEtag: '"abc"' } : null,
+  };
+  const get = (p, extra = {}) =>
+    worker.fetch(
+      new Request(`https://w.example${p}`, { headers: { Origin: ORIGIN } }),
+      env(extra),
+    );
+  const m = await get("/roaddata/manifest.json", { ROADDATA });
+  assert.equal(m.status, 200);
+  assert.equal(m.headers.get("Cache-Control"), "public, max-age=3600");
+  assert.equal(m.headers.get("Content-Encoding"), null);
+  const c = await get("/roaddata/cells/300_62.json.gz", { ROADDATA });
+  assert.equal(c.status, 200);
+  assert.equal(c.headers.get("Content-Encoding"), "gzip");
+  assert.equal(c.headers.get("Cache-Control"), "public, max-age=86400");
+  assert.equal(c.headers.get("ETag"), '"abc"');
+  assert.equal(
+    (await get("/roaddata/cells/1_2.json.gz", { ROADDATA })).status,
+    404,
+  );
+  assert.equal((await get("/roaddata/../secret", { ROADDATA })).status, 404);
+  assert.equal((await get("/roaddata/manifest.json")).status, 404); // no bucket bound
+  const foreign = await worker.fetch(
+    new Request("https://w.example/roaddata/manifest.json", {
+      headers: { Origin: "https://evil.example" },
+    }),
+    env({ ROADDATA }),
+  );
+  assert.equal(foreign.status, 403);
+});

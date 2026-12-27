@@ -13,6 +13,10 @@
     "bindings": [{ "name": "GROUPS", "class_name": "GroupRoom" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GroupRoom"] }],
+  // Monthly road data (speed limits and cameras of Finland). Create the bucket
+  // first:  npx wrangler r2 bucket create rideflow-roaddata
+  // (the Worker works without it: the app then asks the live lookups).
+  "r2_buckets": [{ "binding": "ROADDATA", "bucket_name": "rideflow-roaddata" }],
   "vars": {
     "ALLOWED_ORIGINS": "https://route.planroute.fi,http://localhost:8080",
     "NLS_LAYER": "maastokartta",

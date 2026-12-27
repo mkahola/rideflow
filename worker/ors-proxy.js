@@ -10,6 +10,8 @@
 //   POST /junctions               (roads meeting at each turn, for the rally roadbook tulips)
 //   POST /fuel                    (fuel stations in a map box, OpenStreetMap; cached)
 //   GET  /traffic?lang=fi|en      (accidents, closures and hazards, Digitraffic / Fintraffic)
+//   GET  /roaddata/manifest.json  (speed limits and cameras of Finland, built monthly,
+//   GET  /roaddata/cells/{id}.json.gz   served from the R2 bucket bound as ROADDATA)
 //   GET  /tiles/{z}/{x}/{y}.png   (National Land Survey of Finland map tiles)
 //
 // What it adds over a plain pass-through:
@@ -83,6 +85,33 @@ function json(status, body, origin) {
     status,
     headers: { "Content-Type": "application/json", ...corsHeaders(origin) },
   });
+}
+
+// Monthly road data (speed limits and cameras of Finland) from R2. The files
+// are put there by .github/workflows/road-data.yml; cells are stored gzipped.
+// Like tiles this skips the rate limiter: a long route needs dozens of cells.
+const ROADDATA_PATH =
+  /^\/roaddata\/(manifest\.json|cells\/\d{1,3}_\d{1,3}\.json\.gz)$/;
+async function roadData(match, env, origin) {
+  if (!env.ROADDATA)
+    return json(
+      404,
+      { error: { message: "Road data is not set up." } },
+      origin,
+    );
+  const name = match[1],
+    object = await env.ROADDATA.get(`roaddata/${name}`);
+  if (!object)
+    return json(404, { error: { message: "No such road data." } }, origin);
+  const headers = {
+    "Content-Type": "application/json",
+    // a cell changes once a month, the manifest decides which cells are current
+    "Cache-Control": `public, max-age=${name === "manifest.json" ? 3600 : 86400}`,
+    ...corsHeaders(origin),
+  };
+  if (name.endsWith(".gz")) headers["Content-Encoding"] = "gzip";
+  if (object.httpEtag) headers.ETag = object.httpEtag;
+  return new Response(object.body, { headers });
 }
 
 function tileError(status, message, origin) {
@@ -1057,6 +1086,9 @@ export default {
 
     const tile = request.method === "GET" && TILE_PATH.exec(url.pathname);
     if (tile) return nlsTile(tile, env, origin);
+
+    const road = request.method === "GET" && ROADDATA_PATH.exec(url.pathname);
+    if (road) return roadData(road, env, origin);
 
     if (env.RATE_LIMITER) {
       const key = request.headers.get("CF-Connecting-IP") || "anon";
