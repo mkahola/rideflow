@@ -19,7 +19,8 @@ const opt = (name, fallback) => {
 };
 const endpoints = opt(
   "overpass",
-  "https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter",
+//  "https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter",
+  "https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter",
 "
 ).split(",");
 const date = opt("date") ? new Date(`${opt("date")}T03:00:00Z`) : new Date();
