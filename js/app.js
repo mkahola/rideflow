@@ -82,6 +82,7 @@ import { $, esc, notify } from "./dom.js";
 import { createZoomMemory } from "./zoom.js";
 import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
+import { positionAhead, routePointsAhead } from "./fuel-cache.js";
 import { timedFetch } from "./net.js";
 import { createRoadData } from "./roaddata.js";
 import {
@@ -1988,6 +1989,14 @@ function updateIdleSpeedLimit(lat, lon, heading = null, speedMs = null) {
   if ((!limit && moved > IDLE_LIMIT_NEAR_M) || moved > IDLE_LIMIT_REFRESH_M)
     fetchIdleWays(lat, lon);
 }
+// Fuel stations of the stretch ahead go into the device while riding (idle or
+// navigating); looked at most every 5 s, the fuel module decides the rest.
+let fuelAheadAt = 0;
+function prefetchFuelAhead(points) {
+  if (Date.now() - fuelAheadAt < 5000) return;
+  fuelAheadAt = Date.now();
+  fuel.prefetch(points).catch(() => {});
+}
 function onLivePosition(pos) {
   if (navActive || navStarting || stopEditing) return;
   const { latitude: lat, longitude: lon } = pos.coords;
@@ -2007,6 +2016,9 @@ function onLivePosition(pos) {
   );
   updateIdleSpeedLimit(lat, lon, pos.coords.heading, pos.coords.speed);
   updateIdleCameras(lat, lon, pos.coords.heading, pos.coords.speed);
+  prefetchFuelAhead(
+    positionAhead(lat, lon, pos.coords.heading, pos.coords.speed),
+  );
   if (liveFixes++ === 0 && stops.length < 2) centreOnRider(lat, lon);
   watchTipSpeed(pos.coords.speed);
   if (startMode !== "current") return;
@@ -3279,6 +3291,17 @@ function onNavPosition(pos) {
     lastRouteIndex = best.index;
   }
   lastGpsTimestamp = timestamp;
+  if (Date.now() - fuelAheadAt >= 5000)
+    prefetchFuelAhead(
+      offRouteActive
+        ? positionAhead(lat, lon, pos.coords.heading, speed)
+        : routePointsAhead(
+            coords,
+            routeCumulative,
+            lastRouteIndex,
+            lastRouteAlongMeters,
+          ),
+    );
   if (best.distance > threshold) {
     offRouteFixes++;
     onRouteFixes = 0;

@@ -176,6 +176,16 @@ the box, and rally modes speak only accidents and closures. The menu switch
 only and has no police checks. The upstream URL is `TRAFFIC_URL` in
 `worker/ors-proxy.js`; the Worker must be redeployed.
 
+## Fuel stations on the device
+
+Fuel stations are kept per map tile (0.05 degrees, about 5.5 x 2.8 km) in the
+phone's IndexedDB (`js/fuel-cache.js`). What is on screen shows from there at
+once, also offline. Tiles never seen, or older than 30 days, are fetched when
+the map is scrolled (16 tiles per request, from the Worker's `/fuel`, which
+caches for a day), and while riding, idle or navigating, the tiles around the
+rider and ahead (along the route, or 24 km along the heading) are fetched in
+advance. At most 8000 tiles are kept; the oldest go first.
+
 ## Speed cameras
 
 Fixed speed cameras (OpenStreetMap `highway=speed_camera` / `enforcement=maxspeed`)
