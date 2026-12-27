@@ -150,7 +150,7 @@ function retryAfterMs(response) {
 // One Overpass question, over the servers in turn, a few rounds.
 async function ask(
   query,
-  { endpoints, fetchImpl, retries = 6, waitMs = 5000 },
+  { endpoints, fetchImpl, retries = 6, waitMs = 50000 },
 ) {
   let last = "";
   for (let round = 0; round < retries; round++) {
@@ -228,7 +228,7 @@ export async function buildRoadData({
   delayMs = 1000,
   log = () => {},
   retries = 6,
-  waitMs = 5000,
+  waitMs = 50000,
 }) {
   const month = date.getUTCMonth(),
     options = { endpoints, fetchImpl, retries, waitMs };
