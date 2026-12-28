@@ -47,7 +47,15 @@ function fakeGl() {
       this.jumps = [];
       this.styles = [opts.style];
       this.removed = false;
-      this.touchZoomRotate = { disableRotation() {} };
+      this.touchZoomRotate = {
+        rotation: true,
+        enableRotation() {
+          this.rotation = true;
+        },
+        disableRotation() {
+          this.rotation = false;
+        },
+      };
       this.dragPan = {
         enabled: true,
         enable() {
@@ -436,6 +444,38 @@ test("pinch zoom with the rider locked changes only the zoom", async () => {
   ml.emit("move", { originalEvent: {} });
   assert.equal(t.calls.setView.length, 0);
   assert.deepEqual(t.calls.setZoom.at(-1), { z: 17, o: { animate: false } });
+});
+
+test("a twist with the rider locked turns the map; navigation keeps the bearing", async () => {
+  const t = setup();
+  const ml = await ready(t);
+  const turned = [];
+  t.leaflet.setBearing = (b) => turned.push(b);
+  ml.getBearing = () => 30;
+  t.setRider({ lat: 60.21, lng: 24.71, dir: 0 });
+  t.leaflet.point = { x: 200, y: 560 };
+  ml.emit("movestart", { originalEvent: {} });
+  ml.emit("move", { originalEvent: {} });
+  assert.deepEqual(turned, [-30]);
+  assert.equal(t.calls.setView.length, 0, "only zoom and bearing");
+  ml.emit("moveend");
+  t.setMode("nav");
+  tick(1);
+  turned.length = 0;
+  ml.emit("movestart", { originalEvent: {} });
+  ml.emit("move", { originalEvent: {} });
+  assert.deepEqual(turned, []);
+  assert.equal(ml.touchZoomRotate.rotation, false);
+});
+
+test("while the 3D map shows, Leaflet takes fractional zooms (no snap back)", async () => {
+  const t = setup();
+  t.leaflet.options = { zoomSnap: 1 };
+  const ml = await ready(t);
+  assert.equal(t.leaflet.options.zoomSnap, 0);
+  assert.equal(ml.opts.maxZoom, 18);
+  t.view.disable();
+  assert.equal(t.leaflet.options.zoomSnap, 1);
 });
 
 test("taps become map clicks, except on pins and popups", async () => {

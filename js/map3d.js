@@ -178,6 +178,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
   }
 
   function teardown() {
+    freeZoom(false);
     enabled = false;
     ready = false;
     cancelAnimationFrame(frame);
@@ -213,8 +214,24 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     riderMarker = null;
   }
 
+  // Leaflet rounds every zoom it is given to whole levels (zoomSnap 1), so a
+  // pinch on the 3D map was snapped back to the old level when the fingers
+  // lifted. While the 3D map shows, Leaflet takes fractional zooms.
+  let savedSnap;
+  function freeZoom(on) {
+    if (!map.options) return;
+    if (on) {
+      if (savedSnap === undefined) savedSnap = map.options.zoomSnap;
+      map.options.zoomSnap = 0;
+    } else if (savedSnap !== undefined) {
+      map.options.zoomSnap = savedSnap;
+      savedSnap = undefined;
+    }
+  }
+
   function build() {
     host.hidden = false;
+    freeZoom(true);
     const c = map.getCenter();
     usingStyle = styleUrl();
     ml = new gl.Map({
@@ -225,7 +242,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       bearing: normalizeBearing(-(map.getBearing?.() ?? 0)),
       pitch,
       maxPitch: 70,
-      maxZoom: 21,
+      maxZoom: mlZoom(map.getMaxZoom?.() ?? 19), // Leaflet's limit, or the pinch snaps back
       dragRotate: false,
       pitchWithRotate: false,
       touchPitch: false,
@@ -296,33 +313,29 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     if (!ml.getSource("rf-route"))
       ml.addSource("rf-route", { type: "geojson", data: routeData() });
     if (!ml.getLayer("rf-route-casing"))
-      ml.addLayer(
-        {
-          id: "rf-route-casing",
-          type: "line",
-          source: "rf-route",
-          layout: { "line-cap": "round", "line-join": "round" },
-          paint: {
-            "line-color": "#152018",
-            "line-width": 12,
-            "line-opacity": 0.3,
-          },
+      ml.addLayer({
+        id: "rf-route-casing",
+        type: "line",
+        source: "rf-route",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#152018",
+          "line-width": 12,
+          "line-opacity": 0.3,
         },
-      );
+      });
     if (!ml.getLayer("rf-route-core"))
-      ml.addLayer(
-        {
-          id: "rf-route-core",
-          type: "line",
-          source: "rf-route",
-          layout: { "line-cap": "round", "line-join": "round" },
-          paint: {
-            "line-color": "#0719b8",
-            "line-width": 10,
-            "line-opacity": 0.98,
-          },
+      ml.addLayer({
+        id: "rf-route-core",
+        type: "line",
+        source: "rf-route",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#0719b8",
+          "line-width": 10,
+          "line-opacity": 0.98,
         },
-      );
+      });
   }
 
   const routeData = () =>
@@ -365,8 +378,10 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       const el = ml.getContainer?.() ?? host;
       const c = ml.unproject([el.clientWidth / 2, el.clientHeight / 2]);
       map.setView([c.lat, c.lng], zoom, { animate: false });
-      if (hooks.mode() !== "nav") map.setBearing?.(-ml.getBearing());
     } else map.setZoom(zoom, { animate: false });
+    // A two-finger twist turns the map even when the rider stays put (and the
+    // pinch alone never moves the centre); navigation owns the bearing.
+    if (hooks.mode() !== "nav") map.setBearing?.(-ml.getBearing());
   }
 
   function step() {
@@ -379,6 +394,10 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     if (wantDrag !== dragEnabled) {
       dragEnabled = wantDrag;
       wantDrag ? ml.dragPan?.enable() : ml.dragPan?.disable();
+      // hands turn the map only when navigation is not steering it
+      wantDrag
+        ? ml.touchZoomRotate?.enableRotation?.()
+        : ml.touchZoomRotate?.disableRotation?.();
     }
     if (gesture) return; // the rider is moving the map right now
     const target = pitchFor(mode);
