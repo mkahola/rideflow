@@ -80,6 +80,7 @@ import {
 } from "./config.js";
 import { $, esc, notify } from "./dom.js";
 import { createZoomMemory } from "./zoom.js";
+import { dropIndex, moveStopTo } from "./stop-order.js";
 import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
 import { positionAhead, routePointsAhead } from "./fuel-cache.js";
@@ -586,7 +587,12 @@ function draw(fitMap = true) {
             : i === stops.length - 1
               ? "DESTINATION"
               : "WAYPOINT";
-      return `<div class="stop ${i === stops.length - 1 && i > 0 ? "end" : ""}"><span class="pin"></span><div class="stopinfo"><div class="stopname">${esc(s.name)}</div><div class="stopmeta">${role} · ${esc(position)}</div></div>${i > 0 ? `<button class="remove" title="Remove waypoint" data-remove="${i}">×</button>` : ""}</div>`;
+      // every stop but the start can be dragged (needs two to be worth it)
+      const grip =
+        i > 0 && stops.length > 2 && !stops.some((x) => x.gpx)
+          ? `<span class="handle" data-grip title="Drag to change the order" aria-label="Drag to change the order">⋮⋮</span>`
+          : "";
+      return `<div class="stop ${i === stops.length - 1 && i > 0 ? "end" : ""}" data-index="${i}">${grip}<span class="pin"></span><div class="stopinfo"><div class="stopname">${esc(s.name)}</div><div class="stopmeta">${role} · ${esc(position)}</div></div>${i > 0 ? `<button class="remove" title="Remove waypoint" data-remove="${i}">×</button>` : ""}</div>`;
     })
     .join("");
   let positioned = stops.filter(
@@ -680,6 +686,57 @@ function removeGpxTrack() {
   }
   draw(false);
   scheduleRouteBuild({ fit: false });
+}
+// Drag a stop by its grip to change the order; the route is rebuilt from the
+// new order. The start row stays first: it has no grip and nothing can be
+// dropped above it.
+{
+  const list = $("#stoplist");
+  let drag = null; // { row, from, id }
+  const rowsExcept = (row) =>
+    [...list.querySelectorAll(".stop")].filter((r) => r !== row);
+  list.addEventListener("pointerdown", (e) => {
+    const grip = e.target.closest?.("[data-grip]");
+    if (!grip || drag) return;
+    if (editingLocked()) return notify("End navigation to edit stops.");
+    const row = grip.closest(".stop");
+    drag = { row, from: Number(row.dataset.index), id: e.pointerId };
+    try {
+      list.setPointerCapture(e.pointerId);
+    } catch {}
+    row.classList.add("dragging");
+    e.preventDefault();
+  });
+  list.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const others = rowsExcept(drag.row);
+    const at = dropIndex(
+      others.map((r) => {
+        const b = r.getBoundingClientRect();
+        return b.top + b.height / 2;
+      }),
+      e.clientY,
+    );
+    // the row shows where it will land: before others[at], or last
+    const before = others[at] ?? null;
+    if (drag.row.nextElementSibling !== before)
+      list.insertBefore(drag.row, before);
+  });
+  const finish = (e, cancel) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { row, from } = drag;
+    drag = null;
+    row.classList.remove("dragging");
+    const to = [...list.querySelectorAll(".stop")].indexOf(row);
+    const next = cancel ? null : moveStopTo(stops, from, to);
+    if (!next) return draw(false); // back to the real order
+    stops = next;
+    draw(false);
+    scheduleRouteBuild({ fit: false });
+    notify("Order changed · route recalculating");
+  };
+  list.addEventListener("pointerup", (e) => finish(e, false));
+  list.addEventListener("pointercancel", (e) => finish(e, true));
 }
 $("#stoplist").addEventListener("click", (e) => {
   if (e.target.closest("[data-remove-gpx]")) return removeGpxTrack();

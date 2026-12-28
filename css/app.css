@@ -3362,3 +3362,27 @@ body.roadbook-on .compassbtn {
   display: grid;
   visibility: hidden;
 }
+
+/* Reordering stops: the grip, and the row being dragged */
+.stop .handle {
+  flex: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  line-height: 1;
+  letter-spacing: -3px;
+  padding: 6px 4px;
+}
+.sidebar .stop .handle {
+  font-size: 26px;
+  min-width: 34px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.stop.dragging {
+  z-index: 2;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  border-color: var(--green2);
+}
