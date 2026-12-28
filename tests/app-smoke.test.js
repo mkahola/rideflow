@@ -838,6 +838,8 @@ test("Streetmap 3D: offered in the map list; falls back to the flat street map w
   assert.match(html, /<option value="street3d">Street map 3D<\/option>/);
   assert.match(html, /<div id="map3d" hidden><\/div>/);
   assert.match(html, /connect-src[^;]*https:\/\/tiles\.openfreemap\.org/);
+  assert.match(html, /connect-src[^;]*https:\/\/api\.maptiler\.com/);
+  assert.match(html, /img-src[^;]*https:\/\/api\.maptiler\.com/);
   assert.match(html, /worker-src 'self' blob:/);
   // The test page has no MapLibre and no network, so loading it fails.
   els["#baseMap"].onchange({ target: { value: "street3d" } });

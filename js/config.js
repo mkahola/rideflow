@@ -1,15 +1,42 @@
 // App configuration: endpoints, base maps, storage keys and tuning constants.
 export const ORS_PROXY = "https://ors-proxy.mika-kahola.workers.dev";
-// Two base maps. Street: OpenStreetMap. Topographic: the National Land Survey
+// Two base maps. Street: MapTiler Topo (OpenStreetMap until a key is set). Topographic: the National Land Survey
 // of Finland's Maastokartta, served through the Worker (which holds the API
 // key). The open NLS tiles stop at zoom 16; closer views scale those tiles up.
+// MapTiler Topo (https://cloud.maptiler.com): the street map in 2D (raster
+// tiles) and in 3D (vector style). Paste your MapTiler API key here and, in the
+// MapTiler account, restrict it to the host(s) the app runs on (the key is
+// visible in the page, so the restriction is what protects it). While the key is
+// empty the app keeps using OpenStreetMap / OpenFreeMap.
+export const MAPTILER_KEY = "y8bZoLFNgiCQT17iyiKa";
+export const MAPTILER_MAP = "topo-v4";
+export const MAPTILER_MAP_DARK = "topo-v4-dark";
+export const MAPTILER_ATTRIBUTION =
+  '<a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">© MapTiler</a> ' +
+  '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
+// 512 px (@2x) images in 256 px tiles: sharp on phone screens.
+export const maptilerTileUrl = (key = MAPTILER_KEY) =>
+  `https://api.maptiler.com/maps/${MAPTILER_MAP}/256/{z}/{x}/{y}@2x.png?key=${encodeURIComponent(key)}`;
+export const maptilerStyleUrl = (night = false, key = MAPTILER_KEY) =>
+  `https://api.maptiler.com/maps/${night ? MAPTILER_MAP_DARK : MAPTILER_MAP}/style.json?key=${encodeURIComponent(key)}`;
 export const BASE_MAPS = {
-  street: {
-    label: "Street map",
-    url: "https://tile.openstreetmap.de/{z}/{x}/{y}.png",
-    options: { maxZoom: 19, attribution: "© OpenStreetMap contributors" },
-    navMinZoom: 17,
-  },
+  street: MAPTILER_KEY
+    ? {
+        label: "Street map",
+        url: maptilerTileUrl(),
+        options: {
+          maxZoom: 19,
+          crossOrigin: "anonymous",
+          attribution: MAPTILER_ATTRIBUTION,
+        },
+        navMinZoom: 17,
+      }
+    : {
+        label: "Street map",
+        url: "https://tile.openstreetmap.de/{z}/{x}/{y}.png",
+        options: { maxZoom: 19, attribution: "© OpenStreetMap contributors" },
+        navMinZoom: 17,
+      },
   topo: {
     label: "Maastokartta",
     url: `${ORS_PROXY}/tiles/{z}/{x}/{y}.png`,

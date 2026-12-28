@@ -178,6 +178,30 @@ test("Worker topographic tiles are cached like other tiles, with CORS", async ()
   assert.equal(fetchCalls[0].mode, "cors");
 });
 
+const MT_TILE =
+  "https://api.maptiler.com/maps/topo-v4/256/17/74518/37914@2x.png?key=abc";
+
+test("MapTiler street tiles are cached like other tiles, with CORS", async () => {
+  const { tile, fetchCalls } = await loadWorker("maptiler", {
+    tileUrl: MT_TILE,
+    fetchImpl: async () => okResponse(),
+  });
+  const { res } = await tile();
+  assert.equal(res.ok, true);
+  assert.equal(fetchCalls[0].url, MT_TILE);
+  assert.equal(fetchCalls[0].mode, "cors");
+});
+
+test("MapTiler styles and vector data are not handled as tiles", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+  const m = sw.match(/const MAPTILER_TILE_PATH =\s*(\/.*\/);/);
+  const re = eval(m[1]);
+  assert.ok(re.test("/maps/topo-v4/256/17/74518/37914@2x.png"));
+  assert.ok(!re.test("/maps/topo-v4/style.json"));
+  assert.ok(!re.test("/tiles/v3/14/9312/4738.pbf"));
+});
+
 test("the offline cache survives service worker activation", async () => {
   const { readFileSync } = await import("node:fs");
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");

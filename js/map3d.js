@@ -10,15 +10,27 @@
 // the OpenFreeMap tiles) cannot be loaded, enable() resolves to false and the
 // app stays on the flat street map.
 
+import {
+  MAPTILER_ATTRIBUTION,
+  MAPTILER_KEY,
+  maptilerStyleUrl,
+} from "./config.js";
+
 export const MAPLIBRE_VERSION = "4.7.1";
 export const MAPLIBRE_JS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.js`;
 export const MAPLIBRE_CSS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.css`;
-export const STYLE_DAY = "https://tiles.openfreemap.org/styles/liberty";
-export const STYLE_NIGHT = "https://tiles.openfreemap.org/styles/dark";
-export const ATTRIBUTION =
-  '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> ' +
-  '© <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' +
-  'Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+// MapTiler Topo when a key is set in config.js, OpenFreeMap otherwise.
+export const STYLE_DAY = MAPTILER_KEY
+  ? maptilerStyleUrl(false)
+  : "https://tiles.openfreemap.org/styles/liberty";
+export const STYLE_NIGHT = MAPTILER_KEY
+  ? maptilerStyleUrl(true)
+  : "https://tiles.openfreemap.org/styles/dark";
+export const ATTRIBUTION = MAPTILER_KEY
+  ? MAPTILER_ATTRIBUTION
+  : '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> ' +
+    '© <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' +
+    'Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
 export const LOAD_TIMEOUT_MS = 15000;
 
 // Camera tilt in degrees: navigating, idle with the map turning, standing still.

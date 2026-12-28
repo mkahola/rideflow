@@ -1,13 +1,17 @@
 // RIDEFLOW service worker: offline app shell + a capped map-tile cache.
 // Routing and place search always go to the network (never cached).
 // Bump VERSION whenever a shell file changes so clients pick up the update.
-const VERSION = "v95";
+const VERSION = "v96";
 const SHELL_CACHE = `rideflow-shell-${VERSION}`;
 // New name on purpose: older versions stored tiles as opaque responses, and
 // browsers count every opaque response as several MB against the storage
 // quota. Renaming drops that cache on activation (see below).
 const TILE_CACHE = "rideflow-tiles-v2";
 const TILE_HOST = "tile.openstreetmap.de";
+// MapTiler raster tiles (the street map); its style and vector data are not tiles
+const MAPTILER_HOST = "api.maptiler.com";
+const MAPTILER_TILE_PATH =
+  /^\/maps\/[\w-]+\/256\/\d{1,2}\/\d{1,7}\/\d{1,7}(@2x)?\.(png|jpg|webp)$/;
 // Tiles the rider downloaded for offline use (js/offline.js). Never trimmed,
 // never deleted by activation, and looked up before the network.
 const OFFLINE_CACHE = "rideflow-offline-v1";
@@ -195,7 +199,9 @@ self.addEventListener("fetch", (event) => {
 
   const workerTile =
     url.origin !== self.location.origin && WORKER_TILE_PATH.test(url.pathname);
-  if (url.hostname === TILE_HOST || workerTile) {
+  const maptilerTile =
+    url.hostname === MAPTILER_HOST && MAPTILER_TILE_PATH.test(url.pathname);
+  if (url.hostname === TILE_HOST || workerTile || maptilerTile) {
     event.respondWith(tileStrategy(event, request));
   } else if (CDN_HOSTS.includes(url.hostname)) {
     event.respondWith(staleWhileRevalidate(event, request));

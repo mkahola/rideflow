@@ -25,7 +25,7 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.de https://tiles.openfreemap.org https://ors-proxy.mika-kahola.workers.dev; connect-src 'self' https://ors-proxy.mika-kahola.workers.dev wss://ors-proxy.mika-kahola.workers.dev https://tiles.openfreemap.org https://unpkg.com https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee https://overpass.openstreetmap.fr https://maps.mail.ru; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.de https://api.maptiler.com https://tiles.openfreemap.org https://ors-proxy.mika-kahola.workers.dev; connect-src 'self' https://ors-proxy.mika-kahola.workers.dev wss://ors-proxy.mika-kahola.workers.dev https://api.maptiler.com https://tiles.openfreemap.org https://unpkg.com https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee https://overpass.openstreetmap.fr https://maps.mail.ru; manifest-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Kafferacer — Motorcycle navigation</title>
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
@@ -342,10 +342,10 @@
           <p>
             They go to map and routing providers: OpenRouteService (through
             Kafferacer's own relay on Cloudflare), OpenStreetMap services
-            (OpenStreetMap tiles and the Overpass API), OpenFreeMap and
-            Fintraffic's Digitraffic (road traffic messages, fetched through the
-            relay for the whole country; your location is not sent). The relay
-            does not store or log the requests. Like any website, these
+            (OpenStreetMap tiles and the Overpass API), MapTiler, OpenFreeMap
+            and Fintraffic's Digitraffic (road traffic messages, fetched through
+            the relay for the whole country; your location is not sent). The
+            relay does not store or log the requests. Like any website, these
             providers can see your IP address and handle it under their own
             privacy policies.
           </p>

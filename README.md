@@ -16,23 +16,23 @@ PWA: no build step, no framework.
 
 ## Layout
 
-| Path                              | Purpose                                                                                                                                                                          |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rideflow.html`                   | The app page (`index.html` just redirects to it)                                                                                                                                 |
-| `css/app.css`                     | Styles                                                                                                                                                                           |
-| `js/app.js`                       | Wires everything together: map, route planning, GPS and the navigation loop (ES module)                                                                                          |
-| `js/config.js`                    | Configuration: Worker URL, base maps, storage keys, tuning constants                                                                                                             |
-| `js/dom.js`                       | DOM helpers (`$`, `esc`, `notify`)                                                                                                                                               |
-| `js/zoom.js`                      | Remembers the zoom the rider chose, per base map                                                                                                                                 |
-| `js/speech.js`                    | Prompt language option, speech synthesis and the rally intercom effect                                                                                                           |
-| `js/fuel.js`                      | Fuel stations: Overpass fetch, brand logos, navigate dialog                                                                                                                      |
-| `js/intercom.js`, `js/install.js` | Intercom sound effect, install prompt                                                                                                                                            |
-| `js/map3d.js`                     | Streetmap 3D: MapLibre GL canvas (OpenFreeMap tiles, extruded buildings) that mirrors the Leaflet camera with a tilt; loaded only when chosen, falls back to the flat street map |
-| `js/nav-core.js`                  | Pure helpers: geometry, snapping, step maths, speech bands                                                                                                                       |
-| `js/offline.js`                   | Offline map storage: tile download queue, saved route (Cache Storage)                                                                                                            |
-| `sw.js`                           | Service worker: app shell, tile cache, offline-map lookup                                                                                                                        |
-| `worker/ors-proxy.js`             | Reference Cloudflare Worker in front of OpenRouteService                                                                                                                         |
-| `tests/`                          | `node:test` unit tests and an end-to-end navigation smoke test                                                                                                                   |
+| Path                              | Purpose                                                                                                                                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rideflow.html`                   | The app page (`index.html` just redirects to it)                                                                                                                                                  |
+| `css/app.css`                     | Styles                                                                                                                                                                                            |
+| `js/app.js`                       | Wires everything together: map, route planning, GPS and the navigation loop (ES module)                                                                                                           |
+| `js/config.js`                    | Configuration: Worker URL, base maps, storage keys, tuning constants                                                                                                                              |
+| `js/dom.js`                       | DOM helpers (`$`, `esc`, `notify`)                                                                                                                                                                |
+| `js/zoom.js`                      | Remembers the zoom the rider chose, per base map                                                                                                                                                  |
+| `js/speech.js`                    | Prompt language option, speech synthesis and the rally intercom effect                                                                                                                            |
+| `js/fuel.js`                      | Fuel stations: Overpass fetch, brand logos, navigate dialog                                                                                                                                       |
+| `js/intercom.js`, `js/install.js` | Intercom sound effect, install prompt                                                                                                                                                             |
+| `js/map3d.js`                     | Streetmap 3D: MapLibre GL canvas (MapTiler Topo or OpenFreeMap tiles, extruded buildings) that mirrors the Leaflet camera with a tilt; loaded only when chosen, falls back to the flat street map |
+| `js/nav-core.js`                  | Pure helpers: geometry, snapping, step maths, speech bands                                                                                                                                        |
+| `js/offline.js`                   | Offline map storage: tile download queue, saved route (Cache Storage)                                                                                                                             |
+| `sw.js`                           | Service worker: app shell, tile cache, offline-map lookup                                                                                                                                         |
+| `worker/ors-proxy.js`             | Reference Cloudflare Worker in front of OpenRouteService                                                                                                                                          |
+| `tests/`                          | `node:test` unit tests and an end-to-end navigation smoke test                                                                                                                                    |
 
 ## Group ride
 
