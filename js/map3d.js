@@ -146,7 +146,8 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     usingStyle = null,
     pitch = PITCH.still,
     lastKey = "",
-    gesture = null; // { locked, dragging } while the rider moves the map
+    panning = false, // a finger is dragging the map: no rider lock then
+    gestureOff = null; // removes the hand-gesture listeners
   let stops = [],
     route = null,
     cams = [],
@@ -160,7 +161,6 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     riderPins = [],
     riderMarker = null,
     popup = null,
-    dragEnabled = true,
     resizeObserver = null,
     onReady = null,
     onFail = null,
@@ -178,6 +178,8 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
   }
 
   function teardown() {
+    gestureOff?.();
+    gestureOff = null;
     freeZoom(false);
     enabled = false;
     ready = false;
@@ -243,7 +245,15 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       pitch,
       maxPitch: 70,
       maxZoom: mlZoom(map.getMaxZoom?.() ?? 19), // Leaflet's limit, or the pinch snaps back
+      // The camera lives in Leaflet and fingers drive it directly (see
+      // bindGestures), so none of MapLibre's own camera handlers are used.
+      dragPan: false,
       dragRotate: false,
+      scrollZoom: false,
+      touchZoomRotate: false,
+      doubleClickZoom: false,
+      boxZoom: false,
+      keyboard: false,
       pitchWithRotate: false,
       touchPitch: false,
       attributionControl: false,
@@ -252,21 +262,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     ml.on("style.load", onStyleLoad);
     ml.on("error", onError);
     ml.on("click", onMapClick);
-    ml.on("movestart", (e) => {
-      if (!e.originalEvent) return;
-      gesture = { locked: isLocked(), dragging: false };
-    });
-    ml.on("dragstart", (e) => {
-      if (!e.originalEvent) return;
-      if (gesture) gesture.dragging = true;
-      hooks.onUserDrag?.();
-    });
-    ml.on("move", pushToLeaflet);
-    ml.on("moveend", () => {
-      if (gesture) pushToLeaflet();
-      gesture = null;
-      lastKey = ""; // re-sync with Leaflet on the next frame
-    });
+    gestureOff = bindGestures();
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => ml?.resize());
       resizeObserver.observe(host);
@@ -369,19 +365,123 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     );
   }
 
-  // The rider moved the 3D map: hand the new view back to Leaflet.
-  function pushToLeaflet() {
-    if (!gesture || !ml) return;
-    hooks.onUserMove?.();
-    const zoom = leafletZoom(ml.getZoom());
-    if (gesture.dragging || !gesture.locked) {
-      const el = ml.getContainer?.() ?? host;
-      const c = ml.unproject([el.clientWidth / 2, el.clientHeight / 2]);
-      map.setView([c.lat, c.lng], zoom, { animate: false });
-    } else map.setZoom(zoom, { animate: false });
-    // A two-finger twist turns the map even when the rider stays put (and the
-    // pinch alone never moves the centre); navigation owns the bearing.
-    if (hooks.mode() !== "nav") map.setBearing?.(-ml.getBearing());
+  // Hands on the map. Pointer events on the 3D canvas change Leaflet's camera
+  // (centre, zoom, bearing) and step() shows that camera in MapLibre. One finger
+  // drags (not while navigating), two fingers pinch to zoom and twist to turn
+  // (turning not while navigating, the route owns the bearing), the wheel zooms.
+  const TAP_SLOP = 6;
+  const clampZoom = (z) =>
+    Math.min(map.getMaxZoom?.() ?? 19, Math.max(map.getMinZoom?.() ?? 1, z));
+  function panBy(dx, dy) {
+    if (!ml) return;
+    // from where the camera is now, rider padding included
+    const c = ml.unproject([
+      host.clientWidth / 2 - dx,
+      host.clientHeight / 2 - dy,
+    ]);
+    map.setView([c.lat, c.lng], map.getZoom(), { animate: false });
+  }
+  function bindGestures() {
+    if (!host.addEventListener) return null;
+    host.style.touchAction = "none"; // the browser must not take the gestures
+    const ptrs = new Map();
+    let pinch = null,
+      last = null, // last drag point or pinch midpoint
+      moved = false;
+    const mid = () => {
+      const [a, b] = [...ptrs.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
+    const rebase = () => {
+      moved = false;
+      pinch = null;
+      if (ptrs.size === 1) last = { ...[...ptrs.values()][0] };
+      else if (ptrs.size === 2) {
+        const [a, b] = [...ptrs.values()];
+        pinch = {
+          dist: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+          angle: (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI,
+          zoom: map.getZoom(),
+          bearing: map.getBearing?.() ?? 0,
+        };
+        last = mid();
+      } else last = null;
+    };
+    const onDown = (e) => {
+      if (e.target?.closest?.(".maplibregl-marker, .maplibregl-popup")) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try {
+        host.setPointerCapture?.(e.pointerId);
+      } catch {}
+      rebase();
+    };
+    const onMove = (e) => {
+      if (!ptrs.has(e.pointerId) || !ml) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const nav = hooks.mode() === "nav";
+      if (ptrs.size === 1) {
+        const p = ptrs.values().next().value;
+        const dx = p.x - last.x,
+          dy = p.y - last.y;
+        if (!moved && Math.hypot(dx, dy) < TAP_SLOP) return; // still a tap
+        if (nav) return;
+        if (!moved) hooks.onUserDrag?.(); // idle follow pauses
+        moved = panning = true;
+        hooks.onUserMove?.();
+        panBy(dx, dy);
+        last = { ...p };
+      } else if (ptrs.size === 2 && pinch) {
+        const [a, b] = [...ptrs.values()];
+        const dist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+          angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+        hooks.onUserMove?.();
+        if (!nav) {
+          // the midpoint drags the map along, as with one finger
+          const m = mid(),
+            dx = m.x - last.x,
+            dy = m.y - last.y;
+          if (dx || dy) {
+            if (!moved) hooks.onUserDrag?.();
+            moved = panning = true;
+            panBy(dx, dy);
+          }
+          last = m;
+          let turn = angle - pinch.angle;
+          turn = ((((turn + 180) % 360) + 360) % 360) - 180;
+          map.setBearing?.(pinch.bearing + turn);
+        }
+        map.setZoom(clampZoom(pinch.zoom + Math.log2(dist / pinch.dist)), {
+          animate: false,
+        });
+      }
+    };
+    const onUp = (e) => {
+      if (!ptrs.delete(e.pointerId)) return;
+      rebase();
+      if (!ptrs.size) panning = false;
+    };
+    const onWheel = (e) => {
+      e.preventDefault?.();
+      const unit = e.deltaMode === 1 ? 0.05 : 0.002;
+      hooks.onUserMove?.();
+      map.setZoom(clampZoom(map.getZoom() - e.deltaY * unit), {
+        animate: false,
+      });
+    };
+    host.addEventListener("pointerdown", onDown);
+    host.addEventListener("pointermove", onMove);
+    host.addEventListener("pointerup", onUp);
+    host.addEventListener("pointercancel", onUp);
+    host.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      host.removeEventListener("pointerdown", onDown);
+      host.removeEventListener("pointermove", onMove);
+      host.removeEventListener("pointerup", onUp);
+      host.removeEventListener("pointercancel", onUp);
+      host.removeEventListener("wheel", onWheel);
+      panning = false;
+    };
   }
 
   function step() {
@@ -390,16 +490,6 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     const r = currentRider();
     updateRider(r);
     const mode = hooks.mode();
-    const wantDrag = mode !== "nav";
-    if (wantDrag !== dragEnabled) {
-      dragEnabled = wantDrag;
-      wantDrag ? ml.dragPan?.enable() : ml.dragPan?.disable();
-      // hands turn the map only when navigation is not steering it
-      wantDrag
-        ? ml.touchZoomRotate?.enableRotation?.()
-        : ml.touchZoomRotate?.disableRotation?.();
-    }
-    if (gesture) return; // the rider is moving the map right now
     const target = pitchFor(mode);
     pitch =
       Math.abs(target - pitch) < 0.3 ? target : pitch + (target - pitch) * 0.15;
@@ -408,7 +498,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       bearing = normalizeBearing(-(map.getBearing?.() ?? 0)),
       // Navigating: the camera always follows the rider (nothing can drag the
       // map then), however far the 2D camera lags behind.
-      locked = r ? mode === "nav" || isLocked() : false,
+      locked = r ? mode === "nav" || (!panning && isLocked()) : false,
       offsetY = locked ? hooks.riderOffsetY() : 0,
       size = hooks.visibleSize();
     const centre = locked ? [r.lng, r.lat] : [c.lng, c.lat];

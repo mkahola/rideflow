@@ -213,6 +213,8 @@ function setup(overrides = {}) {
       return this.bearing;
     },
     getSize: () => ({ x: 400, y: 800 }),
+    getMaxZoom: () => 19,
+    getMinZoom: () => 1,
     latLngToContainerPoint() {
       return this.point;
     },
@@ -221,7 +223,22 @@ function setup(overrides = {}) {
   };
   let rider = null,
     mode = "still";
-  const host = { hidden: true, clientWidth: 400, clientHeight: 800 };
+  const host = {
+    hidden: true,
+    clientWidth: 400,
+    clientHeight: 800,
+    style: {},
+    handlers: new Map(),
+    addEventListener(type, f) {
+      this.handlers.set(type, f);
+    },
+    removeEventListener(type) {
+      this.handlers.delete(type);
+    },
+    fire(type, ev) {
+      this.handlers.get(type)?.({ preventDefault() {}, ...ev });
+    },
+  };
   const view = createView3D({
     host,
     map: leaflet,
@@ -374,10 +391,8 @@ test("camera follows Leaflet: zoom - 1, heading, tilt eases to the mode", async 
   assert.equal(last.bearing, 90);
   assert.equal(last.pitch, PITCH.nav);
   assert.deepEqual(last.padding, { top: 0, bottom: 0, left: 0, right: 0 });
-  assert.equal(ml.dragPan.enabled, false, "no panning while navigating");
-  t.setMode("still");
-  tick(1);
-  assert.equal(ml.dragPan.enabled, true);
+  assert.equal(ml.opts.dragPan, false, "MapLibre's own handlers are off");
+  assert.equal(ml.opts.touchZoomRotate, false);
 });
 
 test("rider at the usual spot: camera centres on the rider with padding", async () => {
@@ -414,58 +429,88 @@ test("navigating: the 3D camera stays on the rider even when the 2D camera lags"
   assert.deepEqual(ml.jumps.at(-1).center, [24.7, 60.2]);
 });
 
-test("dragging the 3D map hands the view back to Leaflet", async () => {
+// Fingers: pointer events on the 3D host change Leaflet's camera
+const press = (t, type, id, x, y, extra = {}) =>
+  t.host.fire(type, { pointerId: id, clientX: x, clientY: y, ...extra });
+
+test("one finger drags the map: Leaflet gets the new centre, idle follow pauses", async () => {
   const t = setup();
   const ml = await ready(t);
   tick(1);
-  const jumps = ml.jumps.length;
-  ml.emit("movestart", { originalEvent: {} });
-  ml.emit("dragstart", { originalEvent: {} });
-  ml.zoom = 15.5;
-  ml.emit("move", { originalEvent: {} });
-  assert.equal(t.calls.dragstart, 1, "idle follow gets paused");
-  assert.deepEqual(t.calls.setView.at(-1).c, [60.4, 24.2]);
-  assert.equal(t.calls.setView.at(-1).z, 16.5);
-  t.leaflet.zoom = 7;
-  tick(2);
-  assert.equal(ml.jumps.length, jumps, "no overwrite while the finger is down");
-  ml.emit("moveend");
-  tick(1);
-  assert.ok(ml.jumps.length > jumps, "back in sync afterwards");
+  press(t, "pointerdown", 1, 200, 400);
+  press(t, "pointermove", 1, 203, 402); // a tap wobble: nothing happens
+  assert.equal(t.calls.setView.length, 0);
+  press(t, "pointermove", 1, 150, 350);
+  assert.equal(t.calls.dragstart, 1);
+  // the point that was 50 px right of and below the screen centre
+  assert.deepEqual(t.calls.setView.at(-1).c, [60.45, 24.25]);
+  assert.equal(t.calls.setView.at(-1).o.animate, false);
+  press(t, "pointerup", 1, 150, 350);
+  assert.equal(t.calls.dragstart, 1);
 });
 
-test("pinch zoom with the rider locked changes only the zoom", async () => {
+test("while a finger drags, a rider at the usual spot does not pull the camera back", async () => {
   const t = setup();
   const ml = await ready(t);
   t.setRider({ lat: 60.21, lng: 24.71, dir: 0 });
-  t.leaflet.point = { x: 200, y: 560 };
-  ml.emit("movestart", { originalEvent: {} });
-  ml.zoom = 16;
-  ml.emit("move", { originalEvent: {} });
-  assert.equal(t.calls.setView.length, 0);
-  assert.deepEqual(t.calls.setZoom.at(-1), { z: 17, o: { animate: false } });
+  t.leaflet.point = { x: 200, y: 560 }; // locked
+  tick(1);
+  assert.equal(ml.jumps.at(-1).center[0], 24.71);
+  press(t, "pointerdown", 1, 200, 400);
+  press(t, "pointermove", 1, 190, 380);
+  t.leaflet.center = { lat: 60.3, lng: 24.9 };
+  tick(1);
+  assert.deepEqual(ml.jumps.at(-1).center, [24.9, 60.3]);
 });
 
-test("a twist with the rider locked turns the map; navigation keeps the bearing", async () => {
+test("two fingers: pinch zooms, twist turns the map, navigation keeps the bearing", async () => {
   const t = setup();
   const ml = await ready(t);
   const turned = [];
   t.leaflet.setBearing = (b) => turned.push(b);
-  ml.getBearing = () => 30;
-  t.setRider({ lat: 60.21, lng: 24.71, dir: 0 });
-  t.leaflet.point = { x: 200, y: 560 };
-  ml.emit("movestart", { originalEvent: {} });
-  ml.emit("move", { originalEvent: {} });
-  assert.deepEqual(turned, [-30]);
-  assert.equal(t.calls.setView.length, 0, "only zoom and bearing");
-  ml.emit("moveend");
+  press(t, "pointerdown", 1, 100, 400);
+  press(t, "pointerdown", 2, 300, 400);
+  // fingers twice as far apart: one zoom level in
+  press(t, "pointermove", 2, 500, 400);
+  assert.ok(Math.abs(t.calls.setZoom.at(-1).z - 17) < 1e-9);
+  assert.equal(t.calls.setZoom.at(-1).o.animate, false);
+  // the second finger swings from east to south: a quarter turn
+  press(t, "pointerup", 2, 500, 400);
+  press(t, "pointerdown", 2, 300, 400);
+  press(t, "pointermove", 2, 100, 600);
+  assert.ok(Math.abs(turned.at(-1) - 90) < 1e-9, String(turned.at(-1)));
+  press(t, "pointerup", 1, 100, 400);
+  press(t, "pointerup", 2, 100, 600);
+  // navigating: zoom yes, turning no
   t.setMode("nav");
-  tick(1);
   turned.length = 0;
-  ml.emit("movestart", { originalEvent: {} });
-  ml.emit("move", { originalEvent: {} });
+  press(t, "pointerdown", 1, 100, 400);
+  press(t, "pointerdown", 2, 300, 400);
+  press(t, "pointermove", 2, 300, 600);
   assert.deepEqual(turned, []);
-  assert.equal(ml.touchZoomRotate.rotation, false);
+  press(t, "pointermove", 2, 500, 400);
+  assert.ok(t.calls.setZoom.length > 1);
+  assert.equal(ml.opts.touchZoomRotate, false);
+});
+
+test("the wheel zooms, pins keep their own drag, and disable removes the listeners", async () => {
+  const t = setup();
+  await ready(t);
+  let prevented = 0;
+  t.host.fire("wheel", {
+    deltaY: -500,
+    deltaMode: 0,
+    preventDefault: () => prevented++,
+  });
+  assert.equal(prevented, 1);
+  assert.ok(Math.abs(t.calls.setZoom.at(-1).z - 17) < 1e-9);
+  const n = t.calls.setView.length;
+  press(t, "pointerdown", 1, 200, 400, { target: { closest: () => ({}) } });
+  press(t, "pointermove", 1, 100, 300);
+  assert.equal(t.calls.setView.length, n, "a pin is not the map");
+  assert.equal(t.host.style.touchAction, "none");
+  t.view.disable();
+  assert.equal(t.host.handlers.size, 0);
 });
 
 test("while the 3D map shows, Leaflet takes fractional zooms (no snap back)", async () => {
