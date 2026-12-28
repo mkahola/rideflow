@@ -740,7 +740,8 @@ async function fuelStations(request, origin) {
   const b = [down(south), down(west), up(north), up(east)]
     .map((v) => +v.toFixed(5))
     .join(",");
-  const query = `[out:json][timeout:25];nwr["amenity"="fuel"]["fuel:octane_95"="yes"]["fuel:octane_98"="yes"]["fuel:diesel"="yes"](${b});out center tags 600;`;
+  const abc = `["amenity"="fuel"][~"^(name|brand|operator)$"~"(^|[^a-z0-9])abc([^a-z0-9]|$)",i]`;
+  const query = `[out:json][timeout:25];(nwr["amenity"="fuel"]["fuel:octane_95"="yes"]["fuel:octane_98"="yes"]["fuel:diesel"="yes"](${b});nwr${abc}["fuel:octane_95"!="no"](${b});nwr${abc}["fuel:octane_98"!="no"](${b}););out center tags 600;`;
   const { data, failure } = await askOverpass(query);
   if (!data)
     return json(

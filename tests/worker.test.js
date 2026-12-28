@@ -1154,3 +1154,21 @@ test("roaddata: serves the manifest and gzipped cells from R2, nothing else", as
   );
   assert.equal(foreign.status, 403);
 });
+
+test("fuel: the Worker asks the same question as the app (ABC stations with incomplete tags included)", async () => {
+  const { overpassFuelQuery } = await import("../js/nav-core.js");
+  let query = "";
+  globalThis.fetch = async (u, init) => {
+    query = decodeURIComponent(String(init.body).replace(/^data=/, ""));
+    return overpassJson([]);
+  };
+  await worker.fetch(
+    fuelReq({ south: 60.01, west: 24.01, north: 60.04, east: 24.04 }),
+    env(),
+  );
+  assert.equal(
+    query,
+    overpassFuelQuery({ south: 60, west: 24, north: 60.05, east: 24.05 }),
+  );
+  assert.match(query, /"fuel:octane_95"!="no"/);
+});

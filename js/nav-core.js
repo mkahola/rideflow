@@ -1280,10 +1280,13 @@ ${trk}
 
 // ---- Fuel stations ----------------------------------------------------------
 // Overpass QL for the fuel stations (node, way or relation) in a bounding box
-// that sell octane 95, octane 98 and diesel.
+// that sell octane 95, octane 98 and diesel. ABC stations (the ones with a
+// restaurant) are often tagged only in part, so they are also included unless
+// their tags say they sell neither 95 nor 98: a missing tag is not a "no".
 export function overpassFuelQuery({ south, west, north, east }) {
   const b = [south, west, north, east].map((v) => +v.toFixed(5)).join(",");
-  return `[out:json][timeout:25];nwr["amenity"="fuel"]["fuel:octane_95"="yes"]["fuel:octane_98"="yes"]["fuel:diesel"="yes"](${b});out center tags 600;`;
+  const abc = `["amenity"="fuel"][~"^(name|brand|operator)$"~"(^|[^a-z0-9])abc([^a-z0-9]|$)",i]`;
+  return `[out:json][timeout:25];(nwr["amenity"="fuel"]["fuel:octane_95"="yes"]["fuel:octane_98"="yes"]["fuel:diesel"="yes"](${b});nwr${abc}["fuel:octane_95"!="no"](${b});nwr${abc}["fuel:octane_98"!="no"](${b}););out center tags 600;`;
 }
 
 // Which logo a station gets, from its name, brand and operator tags.

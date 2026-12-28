@@ -863,6 +863,12 @@ test("fuel stations: query, brand logos, Overpass parsing", () => {
   assert.match(q, /\(60,24,60.5,25\)/);
   for (const tag of ["octane_95", "octane_98", "diesel"])
     assert.ok(q.includes(`["fuel:${tag}"="yes"]`));
+  // ABC stations with incomplete tags: kept unless they say no to 95 and 98
+  assert.match(
+    q,
+    /\[~"\^\(name\|brand\|operator\)\$"~"[^"]*abc[^"]*",i\]\["fuel:octane_95"!="no"\]/,
+  );
+  assert.match(q, /abc[^"]*",i\]\["fuel:octane_98"!="no"\]/);
   assert.equal(fuelBrand({ name: "SEO Vantaa" }), "seo");
   assert.equal(fuelBrand({ brand: "Neste" }), "neste");
   assert.equal(fuelBrand({ name: "Neste Express" }), "neste");

@@ -6,7 +6,11 @@
 // FUEL_TILE_TTL_MS. Requests are made per block of FUEL_BLOCK_TILES squared
 // tiles (0.2 degrees): a fixed grid means riders on the same roads ask the
 // Worker the very same questions, and it answers them from its cache.
-export const FUEL_TILE_DEG = 0.05,
+// Bump when the question asked for the stations changes: tiles stored under an
+// older one are still shown but asked for again (v2: ABC stations with
+// incomplete tags are included).
+export const FUEL_CACHE_VERSION = 2,
+  FUEL_TILE_DEG = 0.05,
   FUEL_BLOCK_TILES = 4,
   FUEL_TILE_TTL_MS = 30 * 86400000,
   FUEL_MAX_TILES = 8000; // the oldest tiles go when there are more than this
@@ -181,7 +185,7 @@ export function createFuelTileStore({
       return out;
     },
     async save(id, stations) {
-      const tile = { fetched: now(), stations };
+      const tile = { fetched: now(), stations, v: FUEL_CACHE_VERSION };
       memory.set(id, tile);
       const db = await ready;
       if (!db) return;
@@ -201,7 +205,7 @@ export function createFuelTileStore({
       } catch {}
     },
     isFresh: (tile, ttl = FUEL_TILE_TTL_MS) =>
-      !!tile && now() - tile.fetched <= ttl,
+      !!tile && tile.v === FUEL_CACHE_VERSION && now() - tile.fetched <= ttl,
   };
 }
 

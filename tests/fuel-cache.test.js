@@ -190,3 +190,14 @@ test("IndexedDB backend: put, get, all, remove", async () => {
   assert.deepEqual([...idb.data.keys()], ["1_2"]);
   assert.equal(await openIdbBackend("x", null), null);
 });
+
+test("store: tiles fetched with an older question are shown but asked for again", async () => {
+  const backend = memoryBackend();
+  await backend.put("1_1", { fetched: Date.now(), stations: [{ id: 1 }] }); // no version: v1
+  const s = createFuelTileStore({ backend });
+  const got = await s.load(["1_1"]);
+  assert.equal(got.get("1_1").stations[0].id, 1); // still usable meanwhile
+  assert.ok(!s.isFresh(got.get("1_1")));
+  await s.save("1_2", []);
+  assert.ok(s.isFresh((await s.load(["1_2"])).get("1_2")));
+});
