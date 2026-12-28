@@ -184,7 +184,9 @@ export async function buildRoadData({
   maxAttempts = 12,
   extraPasses = 3, // rounds over the failed cells
   passWaitMs = 120000,
-  maxConsecutiveFailures = 6, // Overpass is down: stop instead of burning hours
+  maxConsecutiveFailures = 6, // Overpass is struggling: let it rest
+  restMs = 15 * 60 * 1000, // how long it rests
+  maxRests = 4, // rests in a row without one good answer: it is down, stop
   part = null, // { index, count }: only this share of the cells, no manifest
   sleepImpl = sleep,
   log = () => {},
@@ -245,20 +247,30 @@ export async function buildRoadData({
       await sleepImpl(passWaitMs);
     }
     const failed = [];
-    let inARow = 0;
+    let inARow = 0,
+      rests = 0;
     for (const [n, id] of todo.entries()) {
       try {
         log(`${n + 1}/${todo.length} ${id}: ${await buildCell(id)}`);
         errors.delete(id);
-        inARow = 0;
+        inARow = rests = 0;
       } catch (err) {
         failed.push(id);
         errors.set(id, err.message);
         log(`${n + 1}/${todo.length} ${id} FAILED ${err.message}`);
-        if (++inARow >= maxConsecutiveFailures)
-          throw Error(
-            `${inARow} cells in a row failed (last: ${err.message}): Overpass looks down, stopping. Run it again later.`,
+        if (++inARow >= maxConsecutiveFailures) {
+          // Not this cell: the servers. Leave them alone for a while instead of
+          // hammering on (and instead of giving the whole share up at once).
+          if (++rests > maxRests)
+            throw Error(
+              `Overpass did not answer in ${rests} rests of ${Math.round(restMs / 60000)} min (last: ${err.message}). Run it again later.`,
+            );
+          log(
+            `${inARow} cells in a row failed: resting ${Math.round(restMs / 60000)} min (${rests}/${maxRests})`,
           );
+          await sleepImpl(restMs);
+          inARow = 0;
+        }
       }
     }
     todo = failed;

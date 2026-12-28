@@ -11,6 +11,12 @@
 //    big question: it gets the same cooldown as a 429;
 //  - a question is given up after maxWaitMs (default 10 min) so that a server
 //    that is down costs minutes, not hours.
+// "fetch failed" says nothing: add what undici says caused it
+const why = (err) =>
+  [err.message, err.cause?.code, err.cause?.message]
+    .filter(Boolean)
+    .filter((x, i, a) => a.indexOf(x) === i)
+    .join(" / ");
 const sleepFor = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function retryAfterMs(res, now) {
@@ -29,6 +35,7 @@ export function createOverpassClient({
   maxGapMs = 60000,
   maxAttempts = 12, // per question, over all servers
   maxWaitMs = 10 * 60 * 1000, // per question
+  requestTimeoutMs = 240000, // one request; the servers' own limit is 180 s
   sleep = sleepFor,
   now = Date.now,
   log = () => {},
@@ -78,6 +85,7 @@ export function createOverpassClient({
       let res;
       try {
         res = await fetchImpl(server.url, {
+          signal: AbortSignal.timeout(requestTimeoutMs),
           method: "POST",
           headers: {
             "Content-Type": "application/x-www-form-urlencoded",
@@ -88,8 +96,8 @@ export function createOverpassClient({
         });
       } catch (err) {
         lastEnd = now();
-        last = `${server.host}: ${err.message}`;
-        lastBy.set(server.host, `${server.host}: ${err.message}`);
+        last = `${server.host}: ${why(err)}`;
+        lastBy.set(server.host, last);
         slowDown(server, null); // no connection: treat the server as busy
         continue;
       }

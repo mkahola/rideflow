@@ -3,7 +3,7 @@
 # in the R2 bucket the Worker serves them from. Run it by hand from the Actions
 # tab (Run workflow) the first time.
 #
-# The country is built as 24 shares (every 24th cell), 3 jobs at a time. A share
+# The country is built as 24 shares (every 24th cell), 2 jobs at a time. A share
 # is kept as an artifact the moment it is done, so a share that fails (Overpass
 # busy) never costs the others: use "Re-run failed jobs" and only that share is
 # built again, after which the merge and upload run. Nothing is uploaded to R2
@@ -22,10 +22,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
     steps:

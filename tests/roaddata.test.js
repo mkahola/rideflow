@@ -255,23 +255,46 @@ test("build: shares are interleaved, make part.json, and merge into one manifest
   );
 });
 
-test("build: gives up early when Overpass is down", async () => {
-  const out = await mkdtemp(path.join(tmpdir(), "rd-"));
+test("build: rests when Overpass struggles, finishes when it recovers, gives up when it is down", async () => {
+  const cells = Array.from({ length: 12 }, (_, i) => `300_${i}`);
+  const naps = [];
+  const sleepImpl = async (ms) => void naps.push(ms);
+  // down for the first 14 requests, then fine
   let calls = 0;
+  const good = fakeOverpass().fetchImpl;
+  const m = await buildRoadData({
+    out: await mkdtemp(path.join(tmpdir(), "rd-")),
+    endpoints: ENDPOINTS,
+    fetchImpl: (...a) =>
+      ++calls <= 14 ? new Response("down", { status: 504 }) : good(...a),
+    cells,
+    delayMs: 0,
+    sleepImpl,
+    maxAttempts: 1,
+    maxConsecutiveFailures: 3,
+    restMs: 777,
+    extraPasses: 2,
+  });
+  assert.equal(m.covered.length, 12);
+  assert.ok(naps.includes(777), "it rested");
+  // always down: stops after maxRests rests, not after all the cells
+  const out = await mkdtemp(path.join(tmpdir(), "rd-"));
+  calls = 0;
   await assert.rejects(
     buildRoadData({
       out,
       endpoints: ENDPOINTS,
       fetchImpl: async () => (calls++, new Response("down", { status: 504 })),
-      cells: Array.from({ length: 50 }, (_, i) => `300_${i}`),
+      cells: Array.from({ length: 80 }, (_, i) => `300_${i}`),
       delayMs: 0,
-      sleepImpl: noSleep,
-      maxAttempts: 2,
+      sleepImpl,
+      maxAttempts: 1,
       maxConsecutiveFailures: 3,
+      maxRests: 2,
     }),
-    /3 cells in a row failed/,
+    /did not answer in 3 rests/,
   );
-  assert.ok(calls <= 6);
+  assert.ok(calls < 30);
 });
 
 // The Worker's side: serve a built folder

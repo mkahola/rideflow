@@ -227,7 +227,7 @@ One-time setup:
    every month (`.github/workflows/road-data.yml`).
 
 The country is built as 24 shares (every 24th cell, so each share has a similar
-mix of city and wilderness), three jobs at a time, about 1100 cells with one
+mix of city and wilderness), two jobs at a time, about 1100 cells with one
 Overpass request each, at least 6 s apart. A share is kept as a workflow artifact
 (`road-data-shard-N`, 3 days) as soon as it is done, and the final **merge** job
 puts the shares together and uploads to R2 only when all 24 are there and every
@@ -236,8 +236,7 @@ jobs**: only the failed shares are built again, then merge and upload run. (Use
 "Run workflow" for a fresh start; re-running an old run uses its old commit.)
 
 A server that answers 429/502/503/504 is left alone for its Retry-After time (or
-30 s, doubling to 5 min), a question is given up after 10 minutes, a share stops
-early after 6 failed cells in a row (Overpass is down), the gap widens by itself,
+30 s, doubling to 5 min), a question is given up after 10 minutes, after 6 failed cells in a row the share lets Overpass rest for 15 min (it gives up only after 4 rests without a single good answer), "fetch failed" errors now say why, the gap widens by itself,
 and cells that failed are tried again after the others. Only an answer that says
 the question is too big splits a cell into quarters. Try a few cells locally:
 `node scripts/build-road-data.mjs --out /tmp/rd --cells 300_62,300_63`
