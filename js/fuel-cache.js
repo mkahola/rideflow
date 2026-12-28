@@ -9,7 +9,7 @@
 // Bump when the question asked for the stations changes: tiles stored under an
 // older one are still shown but asked for again (v2: ABC stations with
 // incomplete tags are included).
-export const FUEL_CACHE_VERSION = 2,
+export const FUEL_CACHE_VERSION = 3,
   FUEL_TILE_DEG = 0.05,
   FUEL_BLOCK_TILES = 4,
   FUEL_TILE_TTL_MS = 30 * 86400000,

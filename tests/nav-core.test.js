@@ -876,6 +876,9 @@ test("fuel stations: query, brand logos, Overpass parsing", () => {
   assert.equal(fuelBrand({ name: "St.1" }), "st1");
   assert.equal(fuelBrand({ name: "ABC Lahti" }), "abc");
   assert.equal(fuelBrand({ name: "Teboil" }), "teboil");
+  assert.equal(fuelBrand({ name: "Gulf Lahti" }), "gulf");
+  assert.equal(fuelBrand({ brand: "Gulf" }), "gulf");
+  assert.equal(fuelBrand({ name: "Gulfstream" }), "other");
   assert.equal(fuelBrand({ brand: "Shell" }), "other");
   assert.equal(fuelBrand({ name: "Abcdef" }), "other");
   assert.equal(fuelBrand({}), "other");

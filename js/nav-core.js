@@ -1299,6 +1299,7 @@ export function fuelBrand(tags = {}) {
   if (/(^|[^a-z0-9])st ?1([^a-z0-9]|$)/.test(text)) return "st1";
   if (/(^|[^a-z0-9])abc([^a-z0-9]|$)/.test(text)) return "abc";
   if (/(^|[^a-z0-9])teboil([^a-z0-9]|$)/.test(text)) return "teboil";
+  if (/(^|[^a-z0-9])gulf([^a-z0-9]|$)/.test(text)) return "gulf";
   return "other";
 }
 

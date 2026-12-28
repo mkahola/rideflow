@@ -88,18 +88,20 @@ export const OVERPASS_DIRECT = [
 export const FUEL_MIN_ZOOM = 11,
   FUEL_MAX_SHOWN = 150,
   FUEL_LOGOS = {
-    seo: "./assets/fuel-seo.jpg",
-    neste: "./assets/fuel-neste.png",
-    st1: "./assets/fuel-st1.png",
     abc: "./assets/fuel-abc.svg",
+    gulf: "./assets/fuel-gulf.png",
+    neste: "./assets/fuel-neste.png",
+    seo: "./assets/fuel-seo.jpg",
+    st1: "./assets/fuel-st1.png",
     teboil: "./assets/fuel-teboil.png",
     other: "./assets/fuel-station.svg",
   },
   FUEL_BRAND_NAMES = {
-    seo: "SEO",
-    neste: "Neste",
-    st1: "ST1",
     abc: "ABC",
+    gulf: "Gulf",
+    neste: "Neste",
+    seo: "SEO",
+    st1: "ST1",
     teboil: "Teboil",
   };
 // Free riding looks up the roads in a circle around the rider, not just under
