@@ -34,7 +34,7 @@ export const ATTRIBUTION = MAPTILER_KEY
 export const LOAD_TIMEOUT_MS = 15000;
 
 // Camera tilt in degrees: navigating, idle with the map turning, standing still.
-export const PITCH = { nav: 60, idle: 55, still: 40 };
+export const PITCH = { nav: 60, idle: 60, still: 60 };
 // Leaflet draws 256 px tiles, MapLibre 512 px tiles: the same scale is one
 // zoom level lower in MapLibre.
 export const mlZoom = (leafletZoom) => leafletZoom - 1;
