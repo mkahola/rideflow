@@ -9,16 +9,22 @@ export const ORS_PROXY = "https://ors-proxy.mika-kahola.workers.dev";
 // visible in the page, so the restriction is what protects it). While the key is
 // empty the app keeps using OpenStreetMap / OpenFreeMap.
 export const MAPTILER_KEY = "y8bZoLFNgiCQT17iyiKa";
-export const MAPTILER_MAP = "topo-v4";
-export const MAPTILER_MAP_DARK = "topo-v4-dark";
+export const MAPTILER_MAP = "openstreetmap";
+export const MAPTILER_MAP_DARK = "openstreetmap-dark";
+export const MAPTILER_MAP_3D = "topo-v4";
+export const MAPTILER_MAP_3D_DARK = "topo-v4-dark";
 export const MAPTILER_ATTRIBUTION =
   '<a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">© MapTiler</a> ' +
   '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
 // 512 px (@2x) images in 256 px tiles: sharp on phone screens.
 export const maptilerTileUrl = (key = MAPTILER_KEY) =>
   `https://api.maptiler.com/maps/${MAPTILER_MAP}/256/{z}/{x}/{y}@2x.png?key=${encodeURIComponent(key)}`;
+export const maptiler3DTileUrl = (key = MAPTILER_KEY) =>
+  `https://api.maptiler.com/maps/${MAPTILER_MAP_3D}/256/{z}/{x}/{y}@2x.png?key=${encodeURIComponent(key)}`;
 export const maptilerStyleUrl = (night = false, key = MAPTILER_KEY) =>
   `https://api.maptiler.com/maps/${night ? MAPTILER_MAP_DARK : MAPTILER_MAP}/style.json?key=${encodeURIComponent(key)}`;
+export const maptiler3DStyleUrl = (night = false, key = MAPTILER_KEY) =>
+  `https://api.maptiler.com/maps/${night ? MAPTILER_MAP_3D_DARK : MAPTILER_MAP_3D}/style.json?key=${encodeURIComponent(key)}`;
 export const BASE_MAPS = {
   street: MAPTILER_KEY
     ? {
@@ -52,8 +58,13 @@ export const BASE_MAPS = {
   // js/map3d.js). The flat street map shows while it loads and if it cannot.
   street3d: {
     label: "Street map 3D",
+    url: maptiler3DTileUrl(),
     three: true,
-    navMinZoom: 19,
+    options: {
+      maxZoom: 19,
+      attribution: MAPTILER_ATTRIBUTION,
+    },
+    navMinZoom: 18,
   },
 };
 export const MAP_KEY = "rideflow-basemap";

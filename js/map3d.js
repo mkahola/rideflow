@@ -13,7 +13,7 @@
 import {
   MAPTILER_ATTRIBUTION,
   MAPTILER_KEY,
-  maptilerStyleUrl,
+  maptiler3DStyleUrl,
 } from "./config.js";
 
 export const MAPLIBRE_VERSION = "4.7.1";
@@ -21,10 +21,10 @@ export const MAPLIBRE_JS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/di
 export const MAPLIBRE_CSS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.css`;
 // MapTiler Topo when a key is set in config.js, OpenFreeMap otherwise.
 export const STYLE_DAY = MAPTILER_KEY
-  ? maptilerStyleUrl(false)
+  ? maptiler3DStyleUrl(false)
   : "https://tiles.openfreemap.org/styles/liberty";
 export const STYLE_NIGHT = MAPTILER_KEY
-  ? maptilerStyleUrl(true)
+  ? maptiler3DStyleUrl(true)
   : "https://tiles.openfreemap.org/styles/dark";
 export const ATTRIBUTION = MAPTILER_KEY
   ? MAPTILER_ATTRIBUTION
