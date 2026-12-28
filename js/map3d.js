@@ -293,7 +293,6 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     const style = ml.getStyle?.();
     const b = buildingLayer(style, night);
     if (b && !ml.getLayer("rf-buildings-3d")) ml.addLayer(b.layer, b.before);
-    const before = style?.layers?.find((l) => l.type === "symbol")?.id;
     if (!ml.getSource("rf-route"))
       ml.addSource("rf-route", { type: "geojson", data: routeData() });
     if (!ml.getLayer("rf-route-casing"))
@@ -309,7 +308,6 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
             "line-opacity": 0.3,
           },
         },
-        before,
       );
     if (!ml.getLayer("rf-route-core"))
       ml.addLayer(
@@ -324,7 +322,6 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
             "line-opacity": 0.98,
           },
         },
-        before,
       );
   }
 
