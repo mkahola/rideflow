@@ -226,11 +226,23 @@ One-time setup:
    from the Actions tab. After that it runs by itself at 03:00 UTC on the first of
    every month (`.github/workflows/road-data.yml`).
 
-The build takes a few hours (about 1100 cells, one Overpass request each, at least
-3 s apart; a server that answers 429 is left alone for its Retry-After time, the
-gap widens by itself, and cells that failed are tried again after the others). It fails, and uploads nothing, when any cell cannot be built. Try a few
-cells locally: `node scripts/build-road-data.mjs --out /tmp/rd --cells 300_62,300_63`
-(cell ids are `floor(lat / 0.2)_floor(lon / 0.4)`; Helsinki is `300_62`).
+The country is built as 24 shares (every 24th cell, so each share has a similar
+mix of city and wilderness), three jobs at a time, about 1100 cells with one
+Overpass request each, at least 6 s apart. A share is kept as a workflow artifact
+(`road-data-shard-N`, 3 days) as soon as it is done, and the final **merge** job
+puts the shares together and uploads to R2 only when all 24 are there and every
+cell is covered. If Overpass is busy and a share fails, press **Re-run failed
+jobs**: only the failed shares are built again, then merge and upload run. (Use
+"Run workflow" for a fresh start; re-running an old run uses its old commit.)
+
+A server that answers 429/502/503/504 is left alone for its Retry-After time (or
+30 s, doubling to 5 min), a question is given up after 10 minutes, a share stops
+early after 6 failed cells in a row (Overpass is down), the gap widens by itself,
+and cells that failed are tried again after the others. Only an answer that says
+the question is too big splits a cell into quarters. Try a few cells locally:
+`node scripts/build-road-data.mjs --out /tmp/rd --cells 300_62,300_63`
+(cell ids are `floor(lat / 0.2)_floor(lon / 0.4)`; Helsinki is `300_62`), or one
+share: `--part 3/24`, merged with `node scripts/merge-road-data.mjs --dir shards`.
 
 ## Hosting on Cloudflare Pages
 

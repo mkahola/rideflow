@@ -160,3 +160,35 @@ test("build: a busy server costs one request per cell, not a storm of quarters, 
   // pass 1: cell 1 and 2 refused; pass 2: cell 1 refused, cell 2 good; pass 3: cell 1 good
   assert.equal(seen.length, 5);
 });
+
+test("504 is a busy server: cooldown and retry, never a smaller question", async () => {
+  const c = clock();
+  let n = 0;
+  const client = createOverpassClient({
+    endpoints: [A, B],
+    gapMs: 0,
+    now: c.now,
+    sleep: c.sleep,
+    fetchImpl: async () =>
+      ++n < 3 ? new Response("t", { status: 504 }) : ok([{ id: 1 }]),
+  });
+  const r = await client.ask("q");
+  assert.equal(r.elements.length, 1);
+});
+
+test("a question is given up after maxWaitMs and the error names every server", async () => {
+  const c = clock();
+  let n = 0;
+  const client = createOverpassClient({
+    endpoints: [A, B],
+    gapMs: 0,
+    maxAttempts: 1000,
+    maxWaitMs: 10 * 60 * 1000,
+    now: c.now,
+    sleep: c.sleep,
+    fetchImpl: async () => (n++, new Response("t", { status: 504 })),
+  });
+  await assert.rejects(client.ask("q"), (e) => !e.tooBig);
+  assert.ok(n < 100);
+  assert.ok(c.now() - 1_000_000 < 20 * 60 * 1000);
+});

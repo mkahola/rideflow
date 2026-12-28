@@ -6,8 +6,11 @@
 //    Retry-After, else 30 s doubling up to 5 min) and the request is made again
 //    on another server or after the cooldown, never as a smaller question;
 //  - only an answer that says the question itself is too big (a runtime /
-//    memory / timeout remark, or HTTP 504) is reported as `tooBig`, so the
-//    caller can ask for a smaller area instead.
+//    memory / timeout remark) is reported as `tooBig`, so the caller can ask
+//    for a smaller area instead. An HTTP 504 is an overloaded server, not a
+//    big question: it gets the same cooldown as a 429;
+//  - a question is given up after maxWaitMs (default 10 min) so that a server
+//    that is down costs minutes, not hours.
 const sleepFor = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function retryAfterMs(res, now) {
@@ -25,6 +28,7 @@ export function createOverpassClient({
   gapMs = 3000, // least time between two requests
   maxGapMs = 60000,
   maxAttempts = 12, // per question, over all servers
+  maxWaitMs = 10 * 60 * 1000, // per question
   sleep = sleepFor,
   now = Date.now,
   log = () => {},
@@ -55,7 +59,10 @@ export function createOverpassClient({
   async function ask(query) {
     let last = "",
       tooBig = 0;
+    const lastBy = new Map(); // each server's last complaint
+    const started = now();
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt && now() - started > maxWaitMs) break;
       // the server that is free soonest, the one after the last used on a tie
       const order = state
         .map((s, i) => ({
@@ -82,23 +89,20 @@ export function createOverpassClient({
       } catch (err) {
         lastEnd = now();
         last = `${server.host}: ${err.message}`;
+        lastBy.set(server.host, `${server.host}: ${err.message}`);
         slowDown(server, null); // no connection: treat the server as busy
         continue;
       }
       lastEnd = now();
-      if (res.status === 429 || res.status === 503 || res.status === 502) {
+      if ([429, 502, 503, 504].includes(res.status)) {
         last = `${server.host}: HTTP ${res.status}`;
+        lastBy.set(server.host, `${server.host}: HTTP ${res.status}`);
         slowDown(server, res);
-        continue;
-      }
-      if (res.status === 504) {
-        // overloaded or too slow for this question: once more elsewhere
-        last = `${server.host}: HTTP 504`;
-        if (++tooBig >= 2) break;
         continue;
       }
       if (!res.ok) {
         last = `${server.host}: HTTP ${res.status}`;
+        lastBy.set(server.host, `${server.host}: HTTP ${res.status}`);
         throw Object.assign(Error(last), { fatal: true });
       }
       let data;
@@ -106,11 +110,16 @@ export function createOverpassClient({
         data = JSON.parse(await res.text());
       } catch (err) {
         last = `${server.host}: ${err.message}`;
+        lastBy.set(server.host, `${server.host}: ${err.message}`);
         slowDown(server, null);
         continue;
       }
       if (data.remark && !(data.elements || []).length) {
         last = `${server.host}: ${String(data.remark).slice(0, 80)}`;
+        lastBy.set(
+          server.host,
+          `${server.host}: ${String(data.remark).slice(0, 80)}`,
+        );
         if (
           /runtime error|timed out|out of memory|too (much|many)/i.test(
             data.remark,
@@ -126,7 +135,10 @@ export function createOverpassClient({
       gap = Math.max(gapMs, gap * 0.9); // things go well: speed up again
       return data;
     }
-    throw Object.assign(Error(last || "no answer"), { tooBig: tooBig >= 2 });
+    const all = [...lastBy.values()].join("; ");
+    throw Object.assign(Error(all || last || "no answer"), {
+      tooBig: tooBig >= 2,
+    });
   }
 
   return { ask, gap: () => gap };

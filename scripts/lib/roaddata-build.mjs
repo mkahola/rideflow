@@ -1,6 +1,13 @@
 // Builds the static road data (see js/roaddata.js) from OpenStreetMap through
 // Overpass, one cell at a time. Used by scripts/build-road-data.mjs.
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import {
@@ -177,9 +184,12 @@ export async function buildRoadData({
   maxAttempts = 12,
   extraPasses = 3, // rounds over the failed cells
   passWaitMs = 120000,
+  maxConsecutiveFailures = 6, // Overpass is down: stop instead of burning hours
+  part = null, // { index, count }: only this share of the cells, no manifest
   sleepImpl = sleep,
   log = () => {},
 }) {
+  if (part) cells = shardCells(cells, part.index, part.count);
   const month = date.getUTCMonth(),
     client = createOverpassClient({
       endpoints,
@@ -235,14 +245,20 @@ export async function buildRoadData({
       await sleepImpl(passWaitMs);
     }
     const failed = [];
+    let inARow = 0;
     for (const [n, id] of todo.entries()) {
       try {
         log(`${n + 1}/${todo.length} ${id}: ${await buildCell(id)}`);
         errors.delete(id);
+        inARow = 0;
       } catch (err) {
         failed.push(id);
         errors.set(id, err.message);
         log(`${n + 1}/${todo.length} ${id} FAILED ${err.message}`);
+        if (++inARow >= maxConsecutiveFailures)
+          throw Error(
+            `${inARow} cells in a row failed (last: ${err.message}): Overpass looks down, stopping. Run it again later.`,
+          );
       }
     }
     todo = failed;
@@ -255,7 +271,78 @@ export async function buildRoadData({
         .join("\n")}`,
     );
   manifest.covered.sort();
+  if (part) {
+    // one share of the country: the merge step makes the manifest from all shares
+    await writeFile(
+      path.join(out, "part.json"),
+      JSON.stringify({ ...manifest, part }),
+    );
+    return manifest;
+  }
   // the manifest goes in last (and is the file the app reads first)
+  await writeFile(path.join(out, "manifest.tmp"), JSON.stringify(manifest));
+  await rename(path.join(out, "manifest.tmp"), path.join(out, "manifest.json"));
+  return manifest;
+}
+
+// Cell number `index` of `count` shares: every count-th cell, so the shares are
+// about equally heavy (a share of neighbours would put all of Helsinki in one).
+export function shardCells(cells, index, count) {
+  if (!(count >= 1) || !(index >= 0 && index < count))
+    throw Error(`bad part ${index}/${count}`);
+  return cells.filter((_, i) => i % count === index);
+}
+
+// Puts the shares (folders with part.json and cells/) together into the folder
+// the upload takes: all cells and one manifest. Throws unless every share is
+// there exactly once and together they cover every expected cell.
+export async function mergeRoadData({
+  inputs,
+  out,
+  expected = finlandCells(),
+}) {
+  const parts = [];
+  for (const dir of inputs)
+    parts.push({
+      dir,
+      ...JSON.parse(await readFile(path.join(dir, "part.json"), "utf8")),
+    });
+  if (!parts.length) throw Error("no parts to merge");
+  const count = parts[0].part.count;
+  const seen = new Set(parts.map((p) => p.part.index));
+  const missing = Array.from({ length: count }, (_, i) => i).filter(
+    (i) => !seen.has(i),
+  );
+  if (
+    parts.some((p) => p.part.count !== count) ||
+    seen.size !== parts.length ||
+    missing.length
+  )
+    throw Error(
+      `parts missing or doubled (have ${[...seen].sort((a, b) => a - b)} of ${count}; missing ${missing})`,
+    );
+  const covered = parts.flatMap((p) => p.covered).sort();
+  const lost = expected.filter((id) => !covered.includes(id));
+  if (lost.length)
+    throw Error(`${lost.length} cells are in no part: ${lost.slice(0, 10)}`);
+  await rm(out, { recursive: true, force: true });
+  await mkdir(path.join(out, "cells"), { recursive: true });
+  const manifest = {
+    v: 1,
+    generated: parts.map((p) => p.generated).sort()[0], // the oldest share decides the age
+    month: parts.map((p) => p.month).sort()[0],
+    grid: parts[0].grid,
+    covered,
+    cells: {},
+  };
+  for (const p of parts)
+    for (const [id, meta] of Object.entries(p.cells)) {
+      await copyFile(
+        path.join(p.dir, "cells", `${id}.json.gz`),
+        path.join(out, "cells", `${id}.json.gz`),
+      );
+      manifest.cells[id] = meta;
+    }
   await writeFile(path.join(out, "manifest.tmp"), JSON.stringify(manifest));
   await rename(path.join(out, "manifest.tmp"), path.join(out, "manifest.json"));
   return manifest;

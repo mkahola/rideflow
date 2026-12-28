@@ -3,6 +3,12 @@
 # in the R2 bucket the Worker serves them from. Run it by hand from the Actions
 # tab (Run workflow) the first time.
 #
+# The country is built as 24 shares (every 24th cell), 3 jobs at a time. A share
+# is kept as an artifact the moment it is done, so a share that fails (Overpass
+# busy) never costs the others: use "Re-run failed jobs" and only that share is
+# built again, after which the merge and upload run. Nothing is uploaded to R2
+# until every share is there.
+#
 # Needs these repository secrets (Settings > Secrets and variables > Actions):
 #   R2_ACCOUNT_ID         Cloudflare account id
 #   R2_ACCESS_KEY_ID      an R2 API token (Object Read & Write on the bucket)
@@ -16,14 +22,41 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # Fails (and uploads nothing) when any cell could not be built.
-      - run: node scripts/build-road-data.mjs --out road-data --delay 6000
+      # Fails (and keeps nothing) when any cell of the share could not be built;
+      # stops early when Overpass is plainly down.
+      - run: node scripts/build-road-data.mjs --out shard --part ${{ matrix.part }}/24 --delay 6000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: road-data-shard-${{ matrix.part }}
+          path: shard
+          retention-days: 3
+          overwrite: true
+  merge:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: road-data-shard-*
+          path: shards
+      # Fails unless all 24 shares are there and every cell is covered.
+      - run: node scripts/merge-road-data.mjs --dir shards --out road-data
       - name: Upload to R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

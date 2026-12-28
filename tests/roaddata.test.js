@@ -15,7 +15,9 @@ import {
 import {
   buildRoadData,
   cellData,
+  mergeRoadData,
   resolveLimit,
+  shardCells,
   simplifyLine,
 } from "../scripts/lib/roaddata-build.mjs";
 import { buildCumulative, matchSpeedLimits } from "../js/nav-core.js";
@@ -206,6 +208,70 @@ test("build: any failed cell fails the build and leaves no manifest", async () =
     /1 cells failed/,
   );
   await assert.rejects(readFile(path.join(out, "manifest.json")));
+});
+
+test("build: shares are interleaved, make part.json, and merge into one manifest", async () => {
+  const cells = ["300_62", "300_63", "301_62", "301_63"];
+  assert.deepEqual(shardCells(cells, 0, 2), ["300_62", "301_62"]);
+  assert.deepEqual(shardCells(cells, 1, 2), ["300_63", "301_63"]);
+  assert.throws(() => shardCells(cells, 2, 2));
+  const dirs = [];
+  for (const index of [0, 1]) {
+    const out = await mkdtemp(path.join(tmpdir(), "rd-"));
+    dirs.push(out);
+    await buildRoadData({
+      out,
+      date: new Date("2027-01-01T03:00:00Z"),
+      endpoints: ENDPOINTS,
+      fetchImpl: fakeOverpass().fetchImpl,
+      cells,
+      part: { index, count: 2 },
+      delayMs: 0,
+      sleepImpl: noSleep,
+    });
+    await assert.rejects(readFile(path.join(out, "manifest.json")));
+  }
+  const out = await mkdtemp(path.join(tmpdir(), "rd-"));
+  const m = await mergeRoadData({ inputs: dirs, out, expected: cells });
+  assert.deepEqual(m.covered, cells);
+  assert.deepEqual(Object.keys(m.cells), ["300_62"]);
+  assert.ok(await readFile(path.join(out, "cells", "300_62.json.gz")));
+  assert.equal(
+    JSON.parse(await readFile(path.join(out, "manifest.json"), "utf8")).v,
+    1,
+  );
+  // a missing share, a doubled share and an incomplete cover are all refused
+  await assert.rejects(
+    mergeRoadData({ inputs: [dirs[0]], out, expected: cells }),
+    /missing/,
+  );
+  await assert.rejects(
+    mergeRoadData({ inputs: [dirs[0], dirs[0]], out, expected: cells }),
+    /missing or doubled/,
+  );
+  await assert.rejects(
+    mergeRoadData({ inputs: dirs, out, expected: [...cells, "9_9"] }),
+    /no part/,
+  );
+});
+
+test("build: gives up early when Overpass is down", async () => {
+  const out = await mkdtemp(path.join(tmpdir(), "rd-"));
+  let calls = 0;
+  await assert.rejects(
+    buildRoadData({
+      out,
+      endpoints: ENDPOINTS,
+      fetchImpl: async () => (calls++, new Response("down", { status: 504 })),
+      cells: Array.from({ length: 50 }, (_, i) => `300_${i}`),
+      delayMs: 0,
+      sleepImpl: noSleep,
+      maxAttempts: 2,
+      maxConsecutiveFailures: 3,
+    }),
+    /3 cells in a row failed/,
+  );
+  assert.ok(calls <= 6);
 });
 
 // The Worker's side: serve a built folder
