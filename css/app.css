@@ -617,8 +617,8 @@ body {
   --panel: #fff;
   --line: #e6e9e3;
   --shadow: 0 12px 40px #131c1418;
-  background: var(--bg);
-  color: var(--ink);
+  background: var(--ink);
+  color: var(--line);
   border: 0;
 }
 /* Current speed on a white rounded square, with a small EU-style speed limit
