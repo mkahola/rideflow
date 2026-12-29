@@ -68,6 +68,7 @@ export const BASE_MAPS = {
   },
 };
 export const MAP_KEY = "rideflow-basemap";
+export const HOME_KEY = "kafferacer-home"; // the saved home address
 export const REROUTE_AFTER_FIXES = 5;
 export const REROUTE_COOLDOWN_MS = 20000;
 export const ARRIVAL_M = 30;

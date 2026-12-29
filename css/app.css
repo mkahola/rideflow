@@ -611,8 +611,14 @@ body {
 .iconbtn svg {
   width: 16px;
 }
+/* Locate me keeps the daylight look (green, dark icon) in the dark theme */
 .locbtn {
+  --ink: #17201b;
+  --panel: #fff;
+  --line: #e6e9e3;
+  --shadow: 0 12px 40px #131c1418;
   background: var(--green);
+  color: var(--ink);
   border: 0;
 }
 /* Current speed on a white rounded square, with a small EU-style speed limit
@@ -3399,4 +3405,46 @@ body.roadbook-on .compassbtn {
 }
 .sidebar .stopgap {
   border-radius: 14px;
+}
+
+/* Home dialog */
+.homedialog h2 {
+  margin: 0 0 4px;
+  font: 800 18px "DM Sans";
+}
+.homehint {
+  margin: 0 0 12px;
+  font: 400 12px/1.4 "DM Sans";
+  color: var(--muted);
+}
+.homerow {
+  margin: 0 0 6px;
+}
+.homerow {
+  flex-direction: column;
+}
+/* the list takes its own room, so Cancel and Navigate stay in sight */
+.homerow .suggestions {
+  position: static;
+  margin-top: 6px;
+  max-height: 190px;
+}
+/* (.gpxdialog styles every label and input; the search box is both) */
+.homedialog label.inputwrap {
+  display: flex;
+  margin: 0;
+  letter-spacing: normal;
+  color: var(--ink);
+  height: 44px;
+}
+.homedialog .inputwrap input {
+  height: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: 500 14px "DM Sans";
+}
+.homedialog .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }

@@ -66,6 +66,7 @@ import {
   IDLE_LIMIT_RETRY_MS,
   IDLE_ZOOM,
   MAP_KEY,
+  HOME_KEY,
   ORS_PROXY,
   OVERPASS_DIRECT,
   REROUTE_AFTER_FIXES,
@@ -136,7 +137,6 @@ let stops = [
   markers = [],
   routeData = null,
   gpxTrackPoints = null,
-  manualTheme = false,
   navWatchId = null,
   navActive = false,
   navMuted = false,
@@ -3805,35 +3805,142 @@ $("#voiceBtn").onclick = () => {
         : navPrompt("voiceOn", speech.lang),
     );
 };
-function setDark(on) {
-  document.body.classList.toggle("dark", on);
-  view3d.setNight(false); // maps stay in daylight colours, also at night
-  $("#themeLabel").textContent =
-    `${manualTheme ? "MANUAL" : "AUTO THEME"} · ${on ? "NIGHT" : "DAYLIGHT"}`;
-}
-function autoTheme() {
-  if (manualTheme) return;
-  let dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  setDark(dark);
-}
-$("#themeBtn").onclick = () => {
-  manualTheme = true;
-  setDark(!document.body.classList.contains("dark"));
+// The app is always dark (the maps keep their own colours).
+document.body.classList.add("dark");
+
+// ---- Home: one saved address, one tap to navigate there ---------------------
+const homeStore = {
+  load() {
+    try {
+      const h = JSON.parse(localStorage.getItem(HOME_KEY) || "null");
+      return h && Number.isFinite(h.lat) && Number.isFinite(h.lon) ? h : null;
+    } catch {
+      return null;
+    }
+  },
+  save(h) {
+    try {
+      localStorage.setItem(HOME_KEY, JSON.stringify(h));
+    } catch {}
+  },
 };
-matchMedia("(prefers-color-scheme: dark)").addEventListener(
-  "change",
-  autoTheme,
-);
-if ("AmbientLightSensor" in window) {
-  try {
-    let sensor = new AmbientLightSensor();
-    sensor.addEventListener("reading", () => {
-      if (!manualTheme) setDark(sensor.illuminance < 40);
+{
+  const dialog = $("#homeDialog"),
+    input = $("#homeAddress"),
+    box = $("#homeSuggestions"),
+    go = $("#homeGo");
+  let home = homeStore.load(), // saved
+    choice = null, // the address Navigate would go to
+    found = [],
+    timer = null,
+    controller = null;
+  const hide = () => {
+    box.hidden = true;
+    box.innerHTML = "";
+    input.setAttribute("aria-expanded", "false");
+  };
+  const show = (items, note = "") => {
+    box.innerHTML = note
+      ? `<div class="suggestion-note">${esc(note)}</div>`
+      : items
+          .map(
+            (p, i) =>
+              `<button type="button" class="suggestion" role="option" data-home-index="${i}"><span class="suggestionname">${p === home ? "⌂ " : ""}${esc(p.name)}</span><span class="suggestiondetail">${esc(p.label)}</span></button>`,
+          )
+          .join("");
+    box.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  };
+  const pick = (p) => {
+    if (!p) return;
+    choice = home = {
+      name: p.name,
+      label: p.label || p.name,
+      lat: p.lat,
+      lon: p.lon,
+    };
+    homeStore.save(home); // remembered for next time
+    input.value = home.label;
+    go.disabled = false;
+    hide();
+  };
+  const savedSuggestion = () => {
+    found = home ? [home] : [];
+    if (found.length) show(found);
+    else hide();
+  };
+  $("#homeBtn").onclick = () => {
+    home = homeStore.load();
+    choice = home;
+    input.value = home ? home.label : "";
+    go.disabled = !choice;
+    $("#homeHint").textContent = home
+      ? "Navigate to your home address, or search another one to change it."
+      : "Search your home address. It is saved on this device.";
+    dialog.showModal?.();
+    // the saved address is always on offer
+    savedSuggestion();
+  };
+  $("#homeCancel").onclick = () => {
+    hide();
+    dialog.close?.();
+  };
+  go.onclick = () => {
+    if (!choice) return;
+    hide();
+    dialog.close?.();
+    // from where the rider is now, straight to home
+    endRide(false);
+    stops.push({
+      name: choice.name,
+      lat: choice.lat,
+      lon: choice.lon,
+      type: "waypoint",
     });
-    sensor.start();
-  } catch (e) {}
+    draw(false);
+    $("#navigateBtn").onclick();
+  };
+  input.addEventListener("input", () => {
+    const q = input.value.trim();
+    choice = null;
+    go.disabled = true;
+    if (timer) clearTimeout(timer);
+    controller?.abort();
+    controller = null;
+    if (q.length < 3) return savedSuggestion();
+    show([], "Searching places…");
+    timer = setTimeout(async () => {
+      const c = (controller = new AbortController());
+      try {
+        const results = await searchPlaces(q, c.signal);
+        if (input.value.trim() !== q) return;
+        found = results;
+        results.length
+          ? show(results)
+          : show([], "No matches yet. Try a place name or street address.");
+      } catch (e) {
+        if (e.name !== "AbortError" && input.value.trim() === q)
+          show([], e.message);
+      }
+    }, 400);
+  });
+  input.addEventListener("focus", () => {
+    if (!input.value.trim()) savedSuggestion();
+    else if (found.length) show(found);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (choice) go.onclick();
+      else if (found.length) pick(found[0]);
+    }
+  });
+  box.addEventListener("mousedown", (e) => e.preventDefault());
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-home-index]");
+    if (b) pick(found[Number(b.dataset.homeIndex)]);
+  });
 }
-autoTheme();
 function closePlanner() {
   $("#sidebar").classList.add("menu-hidden");
   restoreFullscreenAfterPicker(); // back on the map: full screen

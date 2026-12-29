@@ -31,7 +31,7 @@
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
     <link rel="stylesheet" href="./css/app.css" />
   </head>
-  <body>
+  <body class="dark">
     <main class="app">
       <aside class="sidebar menu-hidden" id="sidebar">
         <header class="brand">
@@ -274,7 +274,7 @@
         <footer class="bottom">
           <span class="service" id="serviceStatus"
             ><i class="dot"></i> MAPS ONLINE</span
-          ><span id="themeLabel">AUTO THEME · DAYLIGHT</span>
+          ><span>DARK THEME</span>
         </footer>
       </aside>
       <dialog
@@ -403,6 +403,48 @@
           <button class="btn save" id="fuelGo" type="button">Navigate</button>
         </div>
       </dialog>
+      <dialog
+        id="homeDialog"
+        class="gpxdialog homedialog"
+        aria-labelledby="homeTitle"
+      >
+        <h2 id="homeTitle">Home</h2>
+        <p class="homehint" id="homeHint">
+          Search your home address. It is saved on this device.
+        </p>
+        <div class="addrow homerow">
+          <label class="inputwrap"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z" />
+              <circle cx="12" cy="10" r="2.5" /></svg
+            ><input
+              id="homeAddress"
+              placeholder="Search address or place…"
+              autocomplete="off"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-controls="homeSuggestions"
+          /></label>
+          <div
+            class="suggestions"
+            id="homeSuggestions"
+            role="listbox"
+            hidden
+          ></div>
+        </div>
+        <div class="gpxbtns">
+          <button class="btn" id="homeCancel" type="button">Cancel</button>
+          <button class="btn save" id="homeGo" type="button" disabled>
+            Navigate
+          </button>
+        </div>
+      </dialog>
       <dialog id="gpxDialog" class="gpxdialog">
         <form method="dialog" id="gpxForm">
           <label for="gpxName">File name</label>
@@ -469,14 +511,22 @@
             </svg></button
           ><span id="mapstatus" hidden>· TAP MAP TO ADD A STOP</span>
           <div class="maptools">
-            <button class="iconbtn" id="themeBtn" title="Toggle theme">
+            <button
+              class="iconbtn"
+              id="homeBtn"
+              title="Navigate home"
+              aria-label="Navigate home"
+            >
               <svg
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                stroke-width="1.7"
+                stroke-width="1.8"
+                stroke-linejoin="round"
               >
-                <path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z" />
+                <path d="M3 11.5 12 4l9 7.5" />
+                <path d="M5.5 10v10h13V10" />
+                <path d="M10 20v-6h4v6" />
               </svg>
             </button>
             <button
