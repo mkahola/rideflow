@@ -83,6 +83,7 @@ import {
 import { $, esc, notify } from "./dom.js";
 import { createZoomMemory } from "./zoom.js";
 import { dropIndex, moveStopTo } from "./stop-order.js";
+import { createGpsTier, PROBE_MS } from "./gps-tier.js";
 import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
 import { positionAhead, routePointsAhead } from "./fuel-cache.js";
@@ -2006,7 +2007,7 @@ function getCurrentPosition() {
               : "Could not get your location. Check GPS and try again.",
           ),
         ),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 1000 },
     );
   });
 }
@@ -2235,13 +2236,60 @@ map.on("dragstart", () => {
   idlePausedUntil = Date.now() + IDLE_PAUSE_MS;
   stopIdleFollow();
 });
+// Standing still doesn't need a high-accuracy fix every second: see gps-tier.js
+// for when the idle watch drops to low accuracy and when it comes back. The
+// tier is applied whenever the watch runs; a watch stopped on purpose (ride on,
+// stop editing) stays stopped, and starting it again always starts live.
+const gpsTier = createGpsTier(haversine);
+let liveThrottled = false,
+  probeTimer = 0;
+function liveWatchOptions() {
+  return liveThrottled
+    ? { enableHighAccuracy: false, maximumAge: 10000, timeout: 60000 }
+    : { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 };
+}
+function openLiveWatch() {
+  liveWatchId = navigator.geolocation.watchPosition(
+    onThrottledPosition,
+    () => {},
+    liveWatchOptions(),
+  );
+}
+function syncLiveTier(throttled) {
+  liveThrottled = throttled;
+  clearTimeout(probeTimer);
+  probeTimer = 0;
+  if (liveWatchId === null) return; // stopped on purpose: stays stopped
+  stopLiveLocation();
+  openLiveWatch(); // re-registers with the new options
+  // low-accuracy fixes may never show that the ride began: look with GNSS
+  if (throttled)
+    probeTimer = setTimeout(() => {
+      gpsTier.reset();
+      syncLiveTier(false);
+    }, PROBE_MS);
+}
+function onThrottledPosition(position) {
+  const c = position.coords;
+  const change = gpsTier.onFix(
+    {
+      speed: c.speed,
+      lat: c.latitude,
+      lon: c.longitude,
+      accuracy: c.accuracy,
+    },
+    Date.now(),
+  );
+  if (change) syncLiveTier(change === "throttle");
+  // every fix still reaches the handler, which no-ops while navigating/editing
+  onLivePosition(position);
+}
 function startLiveLocation() {
   if (liveWatchId !== null || !navigator.geolocation) return;
-  liveWatchId = navigator.geolocation.watchPosition(onLivePosition, () => {}, {
-    enableHighAccuracy: true,
-    maximumAge: 1000,
-    timeout: 20000,
-  });
+  gpsTier.reset();
+  liveThrottled = false;
+  clearTimeout(probeTimer);
+  openLiveWatch();
 }
 function stopLiveLocation() {
   if (liveWatchId === null) return;
@@ -2478,7 +2526,12 @@ function showWakeStatus(active, title) {
 // when it comes back, and once more on the first touch in case the request at
 // start-up was refused.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") requestScreenWakeLock();
+  if (document.visibilityState !== "visible") return;
+  requestScreenWakeLock();
+  if (liveThrottled) {
+    gpsTier.reset(); // the phone was picked up: look with GNSS again
+    syncLiveTier(false);
+  }
 });
 document.addEventListener(
   "pointerdown",

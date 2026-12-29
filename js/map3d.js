@@ -135,6 +135,9 @@ export function loadMapLibre() {
 //   onStopMove(index, lat, lng), onStopSelect(selected), onStopRemove(index), onStopStreetView(index)
 //   cameraHtml        markup of the speed camera icon
 // `map` is the Leaflet map.
+const STILL_POLL_MS = 250;
+const WAKE_EVENTS = "movestart zoomstart move zoom rotate";
+
 export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
   let gl = null,
     ml = null,
@@ -142,12 +145,14 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     enabled = false,
     token = 0,
     frame = 0,
+    timer = 0, // the slow look while standing still
     night = false,
     usingStyle = null,
     pitch = PITCH.still,
     lastKey = "",
     panning = false, // a finger is dragging the map: no rider lock then
     gestureOff = null; // removes the hand-gesture listeners
+  let riderAt = "";
   let stops = [],
     route = null,
     cams = [],
@@ -184,7 +189,9 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     enabled = false;
     ready = false;
     cancelAnimationFrame(frame);
-    frame = 0;
+    clearTimeout(timer);
+    frame = timer = 0;
+    map.off?.(WAKE_EVENTS, wake);
     clearMarkers();
     resizeObserver?.disconnect();
     resizeObserver = null;
@@ -214,6 +221,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     trafficMarkers = [];
     riderPins = [];
     riderMarker = null;
+    riderAt = "";
   }
 
   // Leaflet rounds every zoom it is given to whole levels (zoomSnap 1), so a
@@ -263,8 +271,12 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     ml.on("error", onError);
     ml.on("click", onMapClick);
     gestureOff = bindGestures();
+    map.on?.(WAKE_EVENTS, wake);
     if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(() => ml?.resize());
+      resizeObserver = new ResizeObserver(() => {
+        ml?.resize();
+        wake(); // a new size is a change to show
+      });
       resizeObserver.observe(host);
     }
     failTimer = setTimeout(
@@ -408,6 +420,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       } else last = null;
     };
     const onDown = (e) => {
+      wake();
       if (e.target?.closest?.(".maplibregl-marker, .maplibregl-popup")) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -462,6 +475,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       if (!ptrs.size) panning = false;
     };
     const onWheel = (e) => {
+      wake();
       e.preventDefault?.();
       const unit = e.deltaMode === 1 ? 0.05 : 0.002;
       hooks.onUserMove?.();
@@ -484,9 +498,27 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     };
   }
 
+  // The loop runs every animation frame while anything moves. Standing still
+  // with nothing to change it only looks again STILL_POLL_MS later (the camera
+  // is not touched, so MapLibre renders nothing meanwhile); fingers, wheel,
+  // Leaflet camera moves and resizes call wake() to be shown at once.
   function step() {
+    timer = 0;
+    const idle = tick();
+    if (idle) {
+      timer = setTimeout(step, STILL_POLL_MS);
+      timer?.unref?.(); // (tests)
+    } else frame = requestAnimationFrame(step);
+  }
+  function wake() {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = 0;
     frame = requestAnimationFrame(step);
-    if (!ml || !ready) return;
+  }
+  // One look at the camera; true when nothing needed a frame
+  function tick() {
+    if (!ml || !ready) return false;
     const r = currentRider();
     updateRider(r);
     const mode = hooks.mode();
@@ -511,7 +543,8 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       offsetY.toFixed(1),
       size.y,
     ].join();
-    if (key === lastKey) return;
+    if (key === lastKey)
+      return mode === "still" && !panning && pitch === target;
     lastKey = key;
     ml.jumpTo({
       center: centre,
@@ -520,15 +553,18 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       pitch,
       padding: locked ? riderPadding(offsetY) : NO_PADDING,
     });
+    return false;
   }
 
   function updateRider(r) {
     if (!r) {
       riderMarker?.remove();
       riderMarker = null;
+      riderAt = "";
       return;
     }
     if (!riderMarker) {
+      riderAt = "";
       const el = document.createElement("div");
       el.className = "rider3d";
       el.innerHTML =
@@ -542,6 +578,9 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
         .setLngLat([r.lng, r.lat])
         .addTo(ml);
     }
+    const at = `${r.lng},${r.lat},${r.dir}`;
+    if (at === riderAt) return; // not another DOM write for the same spot
+    riderAt = at;
     riderMarker.setLngLat([r.lng, r.lat]);
     riderMarker.setRotation(Number.isFinite(r.dir) ? r.dir : 0);
   }

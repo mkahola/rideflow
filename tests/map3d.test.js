@@ -634,3 +634,38 @@ test("disable frees the GL context and a pending enable resolves false", async (
   t.gl.maps.at(-1).emit("style.load");
   assert.equal(await again, true);
 });
+
+test("standing still: no animation frames, a touch or a mode change wakes the loop, no forced repaint", async () => {
+  frames.length = 0; // (frames of earlier tests' views)
+  const t = setup();
+  const ml = await ready(t);
+  const realSetTimeout = globalThis.setTimeout,
+    timers = [];
+  globalThis.setTimeout = (f, ms) => (timers.push([f, ms]), 1);
+  try {
+    tick(1); // first look jumps the camera
+    tick(1); // second: nothing changed, so it falls back to the slow look
+    assert.equal(frames.length, 0, "no requestAnimationFrame while still");
+    assert.equal(timers.length, 1);
+    assert.ok(timers[0][1] >= 200, "a few looks per second, not sixty");
+    assert.equal(ml.repaint, undefined, "MapLibre repaint is never forced");
+    const jumps = ml.jumps.length;
+    // the slow look finds nothing to do and waits again
+    timers.pop()[0]();
+    assert.equal(frames.length, 0);
+    assert.equal(timers.length, 1);
+    assert.equal(ml.jumps.length, jumps);
+    // a finger wakes it at once
+    t.host.fire("pointerdown", { pointerId: 1, clientX: 5, clientY: 5 });
+    assert.equal(frames.length, 1, "woken by touch");
+    t.host.fire("pointerup", { pointerId: 1 });
+    frames.length = 0;
+    // riding again: the next slow look sees the mode and goes back to frames
+    t.setMode("nav");
+    timers.pop()[0]();
+    assert.equal(frames.length, 1, "frames again once the mode is not still");
+    frames.length = 0;
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+});
