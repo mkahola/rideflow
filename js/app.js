@@ -3903,7 +3903,13 @@ const homeStore = {
     $("#homeHint").textContent = home
       ? "Navigate to your home address, or search another one to change it."
       : "Search your home address. It is saved on this device.";
+    // With a saved address the focus goes to Navigate (no keyboard); the
+    // keyboard comes up only when the rider taps the search box. With none,
+    // the search box gets the focus to type in.
+    go.toggleAttribute("autofocus", !!choice);
+    input.toggleAttribute("autofocus", !choice);
     dialog.showModal?.();
+    if (choice && document.activeElement === input) go.focus();
     // the saved address is always on offer
     savedSuggestion();
   };
