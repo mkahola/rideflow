@@ -1725,6 +1725,43 @@ export function rankPlaces(features, query) {
     .map((x) => x.f);
 }
 
+// Searching a street name alone ("Pestuukuja") finds the street, not its house
+// numbers. These are the numbered addresses of that street from an address
+// search (same street name, same municipality), in house-number order, so the
+// list can offer "Pestuukuja 1", "Pestuukuja 2" ... under the street itself.
+export function addressesOnStreet(features, street, max = 12) {
+  const p0 = street?.properties || {},
+    name = placeKey(p0.name || p0.street),
+    town = (p) =>
+      placeKey(p.locality || p.localadmin || p.county || p.region || "");
+  if (!name || !Array.isArray(features)) return [];
+  const num = (n) => {
+    const m = String(n ?? "").match(/^(\d+)\s*([a-zA-Zäöå]?)/);
+    return m ? [Number(m[1]), m[2].toLowerCase()] : null;
+  };
+  return features
+    .filter((f) => {
+      const p = f?.properties || {};
+      return (
+        p.housenumber &&
+        placeKey(p.street) === name &&
+        (!town(p0) || !town(p) || town(p) === town(p0)) &&
+        placePoint(f)
+      );
+    })
+    .map((f) => ({ f, n: num(f.properties.housenumber) }))
+    .filter((x) => x.n)
+    .sort((a, b) => a.n[0] - b.n[0] || (a.n[1] < b.n[1] ? -1 : 1))
+    .filter(
+      (x, i, a) =>
+        a.findIndex(
+          (y) => y.f.properties.housenumber === x.f.properties.housenumber,
+        ) === i,
+    )
+    .slice(0, max)
+    .map((x) => x.f);
+}
+
 // The service often lists one place twice: as a venue and as a locality or
 // neighbourhood ("Helsinki, Suomi" for the railway station and for the city,
 // "Kamppi", "Tampere", ...). The suggestions show the same text, so the first

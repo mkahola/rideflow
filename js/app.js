@@ -43,6 +43,7 @@ import {
   formatKmLeft,
   rankPlaces,
   dedupePlaces,
+  addressesOnStreet,
   limitSignSrc,
 } from "./nav-core.js";
 import {
@@ -962,10 +963,11 @@ function placeFromFeature(f) {
     type: "waypoint",
   };
 }
-async function requestPlaceSearch(path, q, center, signal) {
+async function requestPlaceSearch(path, q, center, signal, extra = {}) {
   const u = new URL(`${ORS_PROXY}${path}`);
   u.searchParams.set("text", q);
-  u.searchParams.set("size", "8");
+  u.searchParams.set("size", extra.size || "8");
+  if (extra.layers) u.searchParams.set("layers", extra.layers);
   u.searchParams.set("focus.point.lat", center.lat);
   u.searchParams.set("focus.point.lon", center.lng);
   u.searchParams.set("boundary.country", "FI");
@@ -1018,11 +1020,34 @@ async function searchPlaces(q, signal) {
     data = await requestPlaceSearch("/geocode/search", q, center, signal);
     features = data.features || [];
   }
-  return dedupePlaces(
-    rankPlaces(features, q)
-      .map(placeFromFeature)
-      .filter((p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon)),
-  );
+  const ranked = rankPlaces(features, q),
+    places = ranked
+      .map((f) => ({ f, p: placeFromFeature(f) }))
+      .filter(({ p }) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  // A street name without a number: put the street's house numbers under it
+  const street = !/\d/.test(q)
+    ? ranked.find((f) => f?.properties?.layer === "street")
+    : null;
+  if (street) {
+    try {
+      const sp = street.properties,
+        more = await requestPlaceSearch(
+          "/geocode/search",
+          [sp.name, sp.locality || sp.localadmin].filter(Boolean).join(" "),
+          center,
+          signal,
+          { layers: "address", size: "40" },
+        );
+      const numbered = addressesOnStreet(more.features || [], street)
+        .map((f) => ({ f, p: placeFromFeature(f) }))
+        .filter(({ p }) => p);
+      const at = places.findIndex(({ f }) => f === street);
+      places.splice(at + 1, 0, ...numbered);
+    } catch (e) {
+      if (e.name === "AbortError") throw e; // the street alone is still an answer
+    }
+  }
+  return dedupePlaces(places.map(({ p }) => p));
 }
 function hideStartSuggestions() {
   const box = $("#startSuggestions");
@@ -3807,6 +3832,7 @@ $("#voiceBtn").onclick = () => {
 };
 // The app is always dark (the maps keep their own colours).
 document.body.classList.add("dark");
+view3d.setNight(false); // maps stay in daylight colours
 
 // ---- Home: one saved address, one tap to navigate there ---------------------
 const homeStore = {

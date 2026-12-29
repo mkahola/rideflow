@@ -1803,3 +1803,37 @@ test("loadRouteParts: stops with null when the route changed", async () => {
   assert.equal(r, null);
   assert.ok(calls < 10);
 });
+
+test("addressesOnStreet: the numbered addresses of the street, in number order", async () => {
+  const { addressesOnStreet } = await import("../js/nav-core.js");
+  const addr = (street, housenumber, locality, lon = 24.7) => ({
+    geometry: { coordinates: [lon, 60.2] },
+    properties: { layer: "address", street, housenumber, locality },
+  });
+  const street = {
+    geometry: { coordinates: [24.7, 60.2] },
+    properties: { layer: "street", name: "Pestuukuja", locality: "Espoo" },
+  };
+  const found = addressesOnStreet(
+    [
+      addr("Pestuukuja", "10", "Espoo"),
+      addr("Pestuukuja", "2", "Espoo"),
+      addr("Pestuukuja", "2b", "Espoo"),
+      addr("Pestuukuja", "2", "Espoo"), // twice
+      addr("Pestuukuja", "4", "Vantaa"), // another town's street
+      addr("Pestuutie", "6", "Espoo"), // another street
+      addr("pestuukuja", "1", "Espoo"),
+      {
+        geometry: { coordinates: [24.7, 60.2] },
+        properties: { street: "Pestuukuja" },
+      },
+    ],
+    street,
+  );
+  assert.deepEqual(
+    found.map((f) => f.properties.housenumber),
+    ["1", "2", "2b", "10"],
+  );
+  assert.deepEqual(addressesOnStreet([], street), []);
+  assert.deepEqual(addressesOnStreet([addr("X", "1")], null), []);
+});

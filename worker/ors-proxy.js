@@ -68,6 +68,7 @@ const GEOCODE_PARAMS = [
   "focus.point.lon",
   "boundary.country",
   "lang",
+  "layers", // e.g. address: the house numbers of a street
 ];
 
 function corsHeaders(origin) {
