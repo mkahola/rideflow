@@ -692,42 +692,91 @@ function removeGpxTrack() {
 // dropped above it.
 {
   const list = $("#stoplist");
-  let drag = null; // { row, from, id }
-  const rowsExcept = (row) =>
-    [...list.querySelectorAll(".stop")].filter((r) => r !== row);
+  // { row, gap, from, id, grabY, offX, offY }: the row hovers over the list
+  // (position: fixed) while an empty gap of its size marks where it would land
+  let drag = null;
+  const staying = () =>
+    [...list.querySelectorAll(".stop")].filter((r) => r !== drag.row);
+  // Moves the gap to a new place; the rows it passes slide to their new spots.
+  const moveGap = (before) => {
+    const rows = staying();
+    const was = new Map(rows.map((r) => [r, r.getBoundingClientRect().top]));
+    list.insertBefore(drag.gap, before);
+    for (const r of rows) {
+      const dy = was.get(r) - r.getBoundingClientRect().top;
+      if (!dy) continue;
+      r.style.transition = "none";
+      r.style.transform = `translateY(${dy}px)`;
+      r.getBoundingClientRect(); // apply, then let it slide back to 0
+      r.style.transition = "transform 160ms ease";
+      r.style.transform = "";
+    }
+  };
+  const hover = (y) => {
+    drag.row.style.top = `${y - drag.grabY + drag.offY}px`;
+  };
   list.addEventListener("pointerdown", (e) => {
     const grip = e.target.closest?.("[data-grip]");
     if (!grip || drag) return;
     if (editingLocked()) return notify("End navigation to edit stops.");
-    const row = grip.closest(".stop");
-    drag = { row, from: Number(row.dataset.index), id: e.pointerId };
+    const row = grip.closest(".stop"),
+      box = row.getBoundingClientRect();
+    const gap = document.createElement("div");
+    gap.className = "stopgap";
+    gap.style.height = `${box.height}px`;
+    list.insertBefore(gap, row);
+    drag = {
+      row,
+      gap,
+      from: Number(row.dataset.index),
+      id: e.pointerId,
+      grabY: e.clientY - box.top,
+      offX: 0,
+      offY: 0,
+    };
+    row.style.width = `${box.width}px`;
+    row.style.left = `${box.left}px`;
+    row.style.top = `${box.top}px`;
+    row.classList.add("dragging"); // position: fixed: out of the list's flow
+    // an ancestor with a transform would make "fixed" relative to it: allow for it
+    const now = row.getBoundingClientRect();
+    drag.offX = box.left - now.left;
+    drag.offY = box.top - now.top;
+    row.style.left = `${box.left + drag.offX}px`;
+    hover(e.clientY);
     try {
       list.setPointerCapture(e.pointerId);
     } catch {}
-    row.classList.add("dragging");
     e.preventDefault();
   });
   list.addEventListener("pointermove", (e) => {
     if (!drag || e.pointerId !== drag.id) return;
-    const others = rowsExcept(drag.row);
+    hover(e.clientY);
+    // the hovering row's middle decides where the gap goes, never above the start
+    const mid = e.clientY - drag.grabY + drag.row.offsetHeight / 2;
+    const others = staying();
     const at = dropIndex(
       others.map((r) => {
         const b = r.getBoundingClientRect();
         return b.top + b.height / 2;
       }),
-      e.clientY,
+      mid,
     );
-    // the row shows where it will land: before others[at], or last
     const before = others[at] ?? null;
-    if (drag.row.nextElementSibling !== before)
-      list.insertBefore(drag.row, before);
+    if (drag.gap.nextElementSibling !== before) moveGap(before);
   });
   const finish = (e, cancel) => {
     if (!drag || e.pointerId !== drag.id) return;
-    const { row, from } = drag;
+    const { row, gap, from } = drag;
     drag = null;
+    // the number of other rows above the gap is the new place
+    let to = 0;
+    for (let n = gap.previousElementSibling; n; n = n.previousElementSibling)
+      if (n.classList.contains("stop")) to++;
+    gap.remove();
     row.classList.remove("dragging");
-    const to = [...list.querySelectorAll(".stop")].indexOf(row);
+    row.removeAttribute("style");
+    for (const r of list.querySelectorAll(".stop")) r.removeAttribute("style");
     const next = cancel ? null : moveStopTo(stops, from, to);
     if (!next) return draw(false); // back to the real order
     stops = next;

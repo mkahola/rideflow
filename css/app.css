@@ -3382,7 +3382,21 @@ body.roadbook-on .compassbtn {
   color: var(--muted);
 }
 .stop.dragging {
-  z-index: 2;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  position: fixed; /* hovers over the list; a .stopgap holds its place */
+  z-index: 50;
+  margin: 0;
+  pointer-events: none;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
   border-color: var(--green2);
+  transform: scale(1.02);
+}
+.stopgap {
+  flex: none;
+  border: 1px dashed var(--green2);
+  border-radius: 11px;
+  background: transparent;
+  opacity: 0.6;
+}
+.sidebar .stopgap {
+  border-radius: 14px;
 }
