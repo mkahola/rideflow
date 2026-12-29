@@ -7,14 +7,13 @@ import {
   isChristmasTime,
 } from "../js/christmas.js";
 
-test("Christmas time is 23 to 26 December, local time", () => {
+test("Christmas time is 24 and 25 December, local time", () => {
   const on = (m, d, h = 12) => isChristmasTime(new Date(2026, m, d, h));
-  assert.equal(on(11, 22, 23), false, "22.12. 23:00");
-  assert.equal(on(11, 23, 0), true, "23.12. from midnight");
+  assert.equal(on(11, 23, 23), false, "23.12. 23:00");
+  assert.equal(on(11, 24, 0), true, "24.12. from midnight");
   assert.equal(on(11, 24), true);
-  assert.equal(on(11, 25), true);
-  assert.equal(on(11, 26, 23), true, "26.12. until midnight");
-  assert.equal(on(11, 27, 0), false);
+  assert.equal(on(11, 25, 23), true, "25.12. until midnight");
+  assert.equal(on(11, 26, 0), false);
   assert.equal(on(10, 24), false, "24.11.");
   assert.equal(on(0, 24), false, "24.1.");
   assert.equal(isChristmasTime(new Date(2026, 5, 1), true), true, "?santa");
