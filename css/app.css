@@ -567,7 +567,7 @@ body {
   padding: 3px;
   border: 1px solid #d5d9d4;
   border-radius: 50%;
-  background: var(--green); /*#fff;*/
+  background: var(--bg); /*#fff;*/
   box-shadow: var(--shadow);
   cursor: pointer;
   touch-action: manipulation;
@@ -617,7 +617,7 @@ body {
   --panel: #fff;
   --line: #e6e9e3;
   --shadow: 0 12px 40px #131c1418;
-  background: var(--green);
+  background: var(--bg);
   color: var(--ink);
   border: 0;
 }
