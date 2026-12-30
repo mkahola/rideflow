@@ -3448,3 +3448,9 @@ body.roadbook-on .compassbtn {
   opacity: 0.45;
   cursor: default;
 }
+
+/* While navigating there is nothing to locate: the compass takes the place of
+   the locate-me button in the top right corner (and goes back under it after). */
+body.navigation-active #locBtn {
+  display: none;
+}
