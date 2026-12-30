@@ -1285,7 +1285,9 @@ ${trk}
 // their tags say they sell neither 95 nor 98: a missing tag is not a "no".
 export function overpassFuelQuery({ south, west, north, east }) {
   const b = [south, west, north, east].map((v) => +v.toFixed(5)).join(",");
-  const abc = `["amenity"="fuel"][~"^(name|brand|operator)$"~"(^|[^a-z0-9])abc([^a-z0-9]|$)",i]`;
+  // A known chain's station with incomplete tags is kept unless it says no to
+  // 95 and 98 (ABC with a restaurant, an St1 that lacks the 98 tag ...)
+  const abc = `["amenity"="fuel"][~"^(name|brand|operator)$"~"(^|[^a-z0-9])(abc|seo|neste|st[ ._-]?1|teboil|gulf)([^a-z0-9]|$)",i]`;
   return `[out:json][timeout:25];(nwr["amenity"="fuel"]["fuel:octane_95"="yes"]["fuel:octane_98"="yes"]["fuel:diesel"="yes"](${b});nwr${abc}["fuel:octane_95"!="no"](${b});nwr${abc}["fuel:octane_98"!="no"](${b}););out center tags 600;`;
 }
 
