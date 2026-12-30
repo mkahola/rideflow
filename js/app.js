@@ -82,7 +82,14 @@ import {
 } from "./config.js";
 import { $, esc, notify } from "./dom.js";
 import { createZoomMemory } from "./zoom.js";
-import { dropIndex, moveStopTo } from "./stop-order.js";
+import {
+  dropIndex,
+  insertPosition,
+  insertStopAt,
+  legEnds,
+  moveStopTo,
+  nearestIndex,
+} from "./stop-order.js";
 import { createGpsTier, PROBE_MS } from "./gps-tier.js";
 import { createSpeech } from "./speech.js";
 import { createFuelStations, fuelTitle } from "./fuel.js";
@@ -136,6 +143,8 @@ let stops = [
   ],
   routeLayer = null,
   routeCoreLayer = null,
+  routeHitLayer = null,
+  routeDragCleanup = null,
   markers = [],
   routeData = null,
   gpxTrackPoints = null,
@@ -626,6 +635,7 @@ function clearRoute(preserveNavigation = false) {
     map.removeLayer(routeCoreLayer);
     routeCoreLayer = null;
   }
+  removeRouteDrag();
   view3d.setRoute(null);
   routeData = null;
   updateExportBtn();
@@ -1594,6 +1604,127 @@ async function requestRoute(stopList) {
   if (!f || !f.properties) throw Error("No drivable route returned.");
   return data;
 }
+// Planning only: grab the route line and drop it somewhere else to add a
+// waypoint there. It joins the list between the two stops whose leg was
+// grabbed, and the route is rebuilt through it.
+function removeRouteDrag() {
+  if (routeDragCleanup) routeDragCleanup();
+  if (routeHitLayer) {
+    map.removeLayer(routeHitLayer);
+    routeHitLayer = null;
+  }
+}
+function enableRouteDrag(f) {
+  removeRouteDrag();
+  const coords = f.geometry?.coordinates;
+  if (!Array.isArray(coords) || coords.length < 2) return;
+  const segments = f.properties?.segments;
+  routeHitLayer = L.polyline(
+    coords.map((c) => [c[1], c[0]]),
+    {
+      weight: 30,
+      opacity: 0,
+      interactive: true,
+      bubblingMouseEvents: false,
+      className: "route-hit",
+    },
+  ).addTo(map);
+  const el = routeHitLayer.getElement();
+  if (!el) return;
+  el.style.touchAction = "none";
+  el.style.cursor = "grab";
+  const stopEvent = (e) => {
+    if (editingLocked() || hasImportedGpxTrack()) return;
+    e.stopPropagation();
+  };
+  el.addEventListener("mousedown", stopEvent);
+  el.addEventListener("touchstart", stopEvent, { passive: true });
+  el.addEventListener("pointerdown", (e) => {
+    if (editingLocked() || hasImportedGpxTrack()) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (stops.length < 2) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const grab = map.mouseEventToLatLng(e),
+      at = insertPosition(
+        legEnds(coords, stops, segments),
+        nearestIndex(coords, grab.lat, grab.lng),
+      ),
+      a = stops[at - 1],
+      b = stops[at],
+      id = e.pointerId,
+      x0 = e.clientX,
+      y0 = e.clientY;
+    let moved = false,
+      target = grab,
+      handle = null,
+      preview = null;
+    try {
+      el.setPointerCapture(id);
+    } catch {}
+    map.dragging.disable();
+    const finish = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", cancel);
+      if (handle) map.removeLayer(handle);
+      if (preview) map.removeLayer(preview);
+      try {
+        el.releasePointerCapture(id);
+      } catch {}
+      map.dragging.enable();
+      routeDragCleanup = null;
+    };
+    const move = (ev) => {
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return;
+      moved = true;
+      target = map.mouseEventToLatLng(ev);
+      const line = [
+        [a.lat, a.lon],
+        [target.lat, target.lng],
+        [b.lat, b.lon],
+      ];
+      if (!handle) {
+        preview = L.polyline(line, {
+          color: "#0719b8",
+          weight: 4,
+          dashArray: "2 8",
+          opacity: 0.9,
+          interactive: false,
+        }).addTo(map);
+        handle = L.circleMarker(target, {
+          radius: 12,
+          color: "#fff",
+          weight: 3,
+          fillColor: "#0719b8",
+          fillOpacity: 1,
+          interactive: false,
+        }).addTo(map);
+      } else {
+        preview.setLatLngs(line);
+        handle.setLatLng(target);
+      }
+    };
+    const up = () => {
+      finish();
+      if (!moved || editingLocked()) return;
+      stops = insertStopAt(stops, at, {
+        name: "Map waypoint",
+        lat: target.lat,
+        lon: target.lng,
+        type: "waypoint",
+      });
+      draw(false);
+      scheduleRouteBuild({ fit: false });
+      notify("Waypoint added · route recalculating");
+    };
+    const cancel = () => finish();
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", cancel);
+    routeDragCleanup = finish;
+  });
+}
 function applyRoute(data, { fit = true } = {}) {
   const f = data.features[0],
     prop = f.properties;
@@ -1620,6 +1751,7 @@ function applyRoute(data, { fit = true } = {}) {
       lineJoin: "round",
     },
   }).addTo(map);
+  enableRouteDrag(f);
   if (fit)
     map.fitBounds(routeCoreLayer.getBounds().pad(0.18), { animate: false });
   const dist = prop.summary.distance,

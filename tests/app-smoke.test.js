@@ -243,6 +243,10 @@ globalThis.L = {
     addTo: () => ({ getBounds: () => ({ pad: () => ({}) }) }),
     getBounds: () => ({ pad: () => ({}) }),
   }),
+  polyline: () => {
+    const layer = { addTo: () => layer, getElement: () => null };
+    return layer;
+  },
   latLngBounds: () => ({ pad: () => ({}) }),
 };
 
