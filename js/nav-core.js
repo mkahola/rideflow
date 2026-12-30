@@ -348,30 +348,74 @@ export function navPrompt(key, lang = "en", a, b, c) {
 // Reduce a long GPX point list to something the router accepts (`max` stops).
 // A list that already fits is returned untouched. Otherwise both ends and the
 // named points (waypoints such as a shop or a viewpoint) are kept, and the
-// remaining places go to the points that bend the track most, so its shape
-// survives.
+// remaining places go where they hold the router to the track best:
+//  - a straight stretch needs few points, a long one still gets a few (a small
+//    bonus per km of gap), so straights end up far apart;
+//  - the apex of every real turn (a heading change of 35 degrees or more over
+//    about 150 m) is a favourite, because a waypoint on the turn makes the
+//    router take the same junction as the recording instead of a shortcut;
+//  - otherwise the point that strays furthest from the line between its kept
+//    neighbours, so the shape survives.
+// Turns therefore get points close together and straights far apart.
 export function sampleGpxPoints(points, max = 48) {
-  if (points.length <= max) return points.slice();
-  const keep = new Set([0, points.length - 1]);
-  for (let i = 0; i < points.length && keep.size < max / 2; i++)
+  const n = points.length;
+  if (n <= max) return points.slice();
+  const BASE_M = 75, // heading is measured this far before and after a point
+    MIN_TURN = (35 * Math.PI) / 180,
+    TURN_BONUS_M = 1500, // a sharp turn counts as this much extra deviation
+    GAP_BONUS_M = 20; // per km between kept neighbours
+  const ky = 111320,
+    kx = ky * Math.cos((points[0].lat * Math.PI) / 180),
+    xs = points.map((p) => p.lon * kx),
+    ys = points.map((p) => p.lat * ky),
+    cum = new Float64Array(n);
+  for (let i = 1; i < n; i++)
+    cum[i] = cum[i - 1] + Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]);
+  // Heading change around every point.
+  const turn = new Float64Array(n);
+  let lo = 0,
+    hi = 0;
+  for (let i = 1; i < n - 1; i++) {
+    while (cum[i] - cum[lo] > BASE_M) lo++;
+    if (hi < i) hi = i;
+    while (hi < n - 1 && cum[hi] - cum[i] < BASE_M) hi++;
+    if (lo === i || hi === i) continue;
+    const d =
+      Math.atan2(xs[hi] - xs[i], ys[hi] - ys[i]) -
+      Math.atan2(xs[i] - xs[lo], ys[i] - ys[lo]);
+    turn[i] = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+  }
+  // Apexes: the sharpest point of each turn.
+  const apex = new Uint8Array(n);
+  let lo2 = 0,
+    hi2 = 0;
+  for (let i = 1; i < n - 1; i++) {
+    if (turn[i] < MIN_TURN) continue;
+    while (cum[i] - cum[lo2] > 2 * BASE_M) lo2++;
+    if (hi2 < i) hi2 = i;
+    while (hi2 < n - 1 && cum[hi2] - cum[i] < 2 * BASE_M) hi2++;
+    let sharpest = true;
+    for (let j = lo2; j <= hi2 && sharpest; j++)
+      if (turn[j] > turn[i] || (turn[j] === turn[i] && j < i)) sharpest = false;
+    if (sharpest) apex[i] = 1;
+  }
+  const keep = new Set([0, n - 1]);
+  for (let i = 0; i < n && keep.size < max / 4; i++)
     if (points[i].name) keep.add(i);
-  // Distance of a point from the chord between two kept neighbours (flat
-  // approximation, fine for the short spans of a ride).
-  const kLon = Math.cos((points[0].lat * Math.PI) / 180);
-  const dev = (i, a, b) => {
-    const ax = points[a].lon * kLon,
-      ay = points[a].lat,
-      bx = points[b].lon * kLon,
-      by = points[b].lat,
-      px = points[i].lon * kLon,
-      py = points[i].lat,
-      dx = bx - ax,
-      dy = by - ay,
+  const score = (i, a, b) => {
+    const dx = xs[b] - xs[a],
+      dy = ys[b] - ys[a],
       len2 = dx * dx + dy * dy,
       t = len2
-        ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2))
+        ? Math.max(
+            0,
+            Math.min(1, ((xs[i] - xs[a]) * dx + (ys[i] - ys[a]) * dy) / len2),
+          )
         : 0;
-    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    return (
+      Math.hypot(xs[i] - (xs[a] + t * dx), ys[i] - (ys[a] + t * dy)) +
+      (apex[i] ? turn[i] * TURN_BONUS_M : 0)
+    );
   };
   while (keep.size < max) {
     const sorted = [...keep].sort((x, y) => x - y);
@@ -379,11 +423,12 @@ export function sampleGpxPoints(points, max = 48) {
       bestScore = -1;
     for (let k = 0; k + 1 < sorted.length; k++) {
       const a = sorted[k],
-        b = sorted[k + 1];
+        b = sorted[k + 1],
+        gapBonus = ((cum[b] - cum[a]) / 1000) * GAP_BONUS_M;
       for (let i = a + 1; i < b; i++) {
-        // Bendiest point first; on a straight stretch the middle of the gap.
-        const score = dev(i, a, b) + Math.min(i - a, b - i) * 1e-9;
-        if (score > bestScore) ((bestScore = score), (best = i));
+        // On a dead straight stretch the middle of the gap goes first.
+        const sc = score(i, a, b) + gapBonus + Math.min(i - a, b - i) * 1e-9;
+        if (sc > bestScore) ((bestScore = sc), (best = i));
       }
     }
     if (best < 0) break;
@@ -545,6 +590,7 @@ export function routeFromGpxTrack(points, lang = "en", averageKmh = 25) {
       {
         type: "Feature",
         properties: {
+          track: true,
           summary: { distance: total / 1000, duration },
           segments: [{ distance: total, duration, steps }],
         },

@@ -1226,6 +1226,16 @@ const synthTrack = (legs, gap = 40) => {
 };
 const bends = (steps) => steps.filter((s) => s.type < 6);
 
+test("GPX track guidance: the track-only fallback route is marked as such", () => {
+  const route = routeFromGpxTrack(
+    synthTrack([
+      [0, 40],
+      [90, 40],
+    ]),
+  );
+  assert.equal(route.features[0].properties.track, true);
+});
+
 test("GPX track guidance: the recorded track is the route, one step per bend", () => {
   const pts = synthTrack([
     [0, 40],
@@ -1839,4 +1849,40 @@ test("addressesOnStreet: the numbered addresses of the street, in number order",
   );
   assert.deepEqual(addressesOnStreet([], street), []);
   assert.deepEqual(addressesOnStreet([addr("X", "1")], null), []);
+});
+
+test("sampleGpxPoints: points sit close together on turns, far apart on straights", () => {
+  const mLat = 111320,
+    mLon = 111320 * Math.cos((60 * Math.PI) / 180),
+    pts = [];
+  let x = 0,
+    y = 0;
+  const go = (dx, dy, steps) => {
+    for (let i = 0; i < steps; i++) {
+      x += dx;
+      y += dy;
+      pts.push({ lat: 60 + y / mLat, lon: 24 + x / mLon });
+    }
+  };
+  pts.push({ lat: 60, lon: 24 });
+  go(50, 0, 400); // 20 km straight east
+  const winding = pts.length;
+  for (let k = 0; k < 8; k++) {
+    go(0, 25, 12); // 300 m north
+    go(25, 0, 12); // 300 m east
+    go(0, -25, 12); // 300 m south
+    go(25, 0, 12); // 300 m east
+  }
+  const windingEnd = pts.length;
+  go(50, 0, 400); // 20 km straight east
+  const s = sampleGpxPoints(pts, 30);
+  assert.ok(s.length <= 30);
+  assert.equal(s[0], pts[0]);
+  assert.equal(s.at(-1), pts.at(-1));
+  const idx = s.map((p) => pts.indexOf(p));
+  const inBends = idx.filter((i) => i >= winding - 3 && i <= windingEnd + 3);
+  assert.ok(inBends.length >= 12, `bends got ${inBends.length} points`);
+  // The two straights (about 20 km each) get only a few points between them.
+  const onStraights = s.length - inBends.length;
+  assert.ok(onStraights <= 18, `${onStraights} points on straights`);
 });

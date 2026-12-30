@@ -143,6 +143,7 @@ let stops = [
   ],
   routeLayer = null,
   routeCoreLayer = null,
+  gpxTraceLayer = null,
   routeHitLayer = null,
   routeDragCleanup = null,
   markers = [],
@@ -680,6 +681,7 @@ window.removeStop = removeStop;
 function removeGpxTrack() {
   if (editingLocked()) return notify("End navigation to edit stops.");
   gpxTrackPoints = null;
+  syncGpxTrace();
   stops = stops.filter((s) => !s.gpx);
   if (stops[0]?.gpxStart) {
     // Back to starting from the live location.
@@ -1423,6 +1425,12 @@ $("#addAddress").onclick = addAddress;
 let gpxLabel = "GPX track";
 const hasImportedGpxTrack = () =>
   Boolean(gpxTrackPoints?.length >= 2 && stops.some((s) => s.gpx));
+// An imported track is converted into a road route (its points become
+// waypoints), so it has turn instructions, speed limits and cameras like any
+// other route. Only when routing is out of reach is the track itself used, as
+// recorded; that route is marked `track`.
+const isTrackOnlyRoute = () =>
+  Boolean(routeData?.features?.[0]?.properties?.track);
 function parseGPX(txt, fileName = "") {
   if (editingLocked())
     throw Error("End navigation before importing a GPX file.");
@@ -1489,6 +1497,7 @@ function parseGPX(txt, fileName = "") {
     })),
   ];
   draw(false);
+  syncGpxTrace();
   // Show the whole track right away.
   map.fitBounds(L.latLngBounds(sampled.map((p) => [p.lat, p.lon])).pad(0.18), {
     animate: false,
@@ -1607,6 +1616,35 @@ async function requestRoute(stopList) {
 // Planning only: grab the route line and drop it somewhere else to add a
 // waypoint there. It joins the list between the two stops whose leg was
 // grabbed, and the route is rebuilt through it.
+// The imported GPX trace stays on the map under the route, narrower and
+// brighter, so a route that strays from the recording is easy to spot.
+function syncGpxTrace() {
+  const pts = hasImportedGpxTrack() ? gpxTrackPoints : null;
+  if (gpxTraceLayer && gpxTraceLayer.tracePoints === pts) {
+    gpxTraceLayer.bringToBack();
+    return;
+  }
+  if (gpxTraceLayer) {
+    map.removeLayer(gpxTraceLayer);
+    gpxTraceLayer = null;
+  }
+  if (!pts) return;
+  const step = Math.max(1, Math.ceil(pts.length / 3000)),
+    line = pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
+  gpxTraceLayer = L.polyline(
+    line.map((p) => [p.lat, p.lon]),
+    {
+      color: "#3aa0ff",
+      weight: 4,
+      opacity: 1,
+      lineCap: "round",
+      lineJoin: "round",
+      interactive: false,
+    },
+  ).addTo(map);
+  gpxTraceLayer.tracePoints = pts;
+  gpxTraceLayer.bringToBack();
+}
 function removeRouteDrag() {
   if (routeDragCleanup) routeDragCleanup();
   if (routeHitLayer) {
@@ -1752,6 +1790,7 @@ function applyRoute(data, { fit = true } = {}) {
     },
   }).addTo(map);
   enableRouteDrag(f);
+  syncGpxTrace();
   if (fit)
     map.fitBounds(routeCoreLayer.getBounds().pad(0.18), { animate: false });
   const dist = prop.summary.distance,
@@ -1759,13 +1798,15 @@ function applyRoute(data, { fit = true } = {}) {
   routeDurationSec = time;
   $("#distance").textContent =
     dist >= 100 ? `${Math.round(dist)} km` : `${dist.toFixed(1)} km`;
-  $("#duration").textContent =
-    `${hasImportedGpxTrack() ? "~" : ""}${formatTime(time)}`;
-  $("#duration").title = hasImportedGpxTrack()
+  $("#duration").textContent = `${prop.track ? "~" : ""}${formatTime(time)}`;
+  $("#duration").title = prop.track
     ? "Estimated at 25 km/h from the GPX track distance"
     : "Estimated route time";
   const allSteps = (prop.segments || []).flatMap((x) => x.steps || []),
-    steps = stops.some((s) => s.gpx) ? tidyGpxSteps(allSteps) : allSteps;
+    steps =
+      stops.some((s) => s.gpx) && !prop.track
+        ? tidyGpxSteps(allSteps)
+        : allSteps;
   $("#turns").textContent = steps.length;
   navSteps = steps;
   rebuildRoadbook();
@@ -1824,22 +1865,19 @@ async function buildRoute({
       map.setView([stops[0].lat, stops[0].lon], 15, { animate: false });
     if (startNavigation) {
       $("#navInstruction").textContent = "Finding your route…";
-      $("#navDistance").textContent = hasImportedGpxTrack()
-        ? "Preparing track guidance"
-        : "Connecting to route service";
+      $("#navDistance").textContent = "Connecting to route service";
     }
     let data;
-    if (hasImportedGpxTrack()) {
-      // Imported gravel tracks are navigated as recorded, without road snapping.
-      data = routeFromGpxTrack(gpxTrackPoints, speech.lang);
-    } else {
-      try {
-        data = await requestRoute(stops);
-      } catch (err) {
-        data = startNavigation ? savedRouteFor(stops, err) : null;
-        if (!data) throw err;
-        notify("Offline · using your saved route");
-      }
+    try {
+      data = await requestRoute(stops);
+    } catch (err) {
+      data = startNavigation ? savedRouteFor(stops, err) : null;
+      if (data) notify("Offline · using your saved route");
+      else if (hasImportedGpxTrack()) {
+        // No routing available: guide along the track as recorded.
+        data = routeFromGpxTrack(gpxTrackPoints, speech.lang);
+        notify("Routing unavailable · following the track as recorded");
+      } else throw err;
     }
     if (serial !== routeBuildSerial) return;
     applyRoute(data, { fit: !startNavigation && fit });
@@ -1850,7 +1888,7 @@ async function buildRoute({
     if (data !== savedRoute?.routeData)
       notify(
         hasImportedGpxTrack()
-          ? `${gpxLabel} · track guidance ready`
+          ? `${gpxLabel} · converted to a route`
           : "Route ready · ride safe",
       );
     if (startNavigation) startNavigationMode();
@@ -3180,9 +3218,8 @@ function loadCameras() {
   return (camerasJob = runLoadCameras());
 }
 async function runLoadCameras() {
-  // A 2000 km gravel track would need hundreds of Overpass requests, and the
-  // cameras are on public roads: none are looked up for imported tracks.
-  if (!routeData || hasImportedGpxTrack()) return null;
+  // A track followed as recorded (no routing) is not on known roads: no cameras.
+  if (!routeData || isTrackOnlyRoute()) return null;
   const serial = ++cameraLoad,
     coords = routeData.features[0].geometry.coordinates,
     cumulative = buildCumulative(coords),
@@ -3291,7 +3328,7 @@ function loadSpeedLimits() {
   return (limitsJob = runLoadSpeedLimits());
 }
 async function runLoadSpeedLimits() {
-  if (!routeData || hasImportedGpxTrack()) return null; // see loadCameras
+  if (!routeData || isTrackOnlyRoute()) return null; // see loadCameras
   const serial = ++speedLimitLoad,
     coords = routeData.features[0].geometry.coordinates,
     cumulative = buildCumulative(coords),
@@ -3640,7 +3677,7 @@ function onNavPosition(pos) {
   if (
     offRouteActive &&
     !rerouting &&
-    !hasImportedGpxTrack() &&
+    !isTrackOnlyRoute() &&
     offRouteFixes >= REROUTE_AFTER_FIXES &&
     Date.now() - lastRerouteAt > REROUTE_COOLDOWN_MS
   )
