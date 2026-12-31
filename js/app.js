@@ -17,7 +17,9 @@ import {
   navPrompt,
   offsetCoordinate,
   routeStopsForReroute,
+  routeTrackPasses,
   sampleGpxPoints,
+  trackRoutePoints,
   tidyGpxSteps,
   snapToRoute,
   speedLimitAt,
@@ -1815,6 +1817,7 @@ function applyRoute(data, { fit = true } = {}) {
     `· ${stops.length} STOPS · ${dist.toFixed(0)} KM`;
   if (typeof offlineButtons === "function") offlineButtons();
 }
+const trackPassCache = new Map(); // finished passes of an imported track
 async function buildRoute({
   startNavigation = false,
   fit = true,
@@ -1870,8 +1873,31 @@ async function buildRoute({
     }
     let data;
     try {
-      data = await requestRoute(stops);
+      if (hasImportedGpxTrack()) {
+        // Snap the track to roads in a few paced passes (one router request
+        // each), so a long track follows the recording closely without
+        // running into the router's per-minute limit.
+        data = await routeTrackPasses(
+          sampleGpxPoints(gpxTrackPoints, trackRoutePoints()),
+          requestRoute,
+          {
+            cache: trackPassCache,
+            keyOf: (piece) =>
+              `${speech.lang}|${avoidFeatures(routeOptions).join(",")}|` +
+              piece.map((p) => `${p.lon},${p.lat}`).join(";"),
+            isStale: () => serial !== routeBuildSerial,
+            onPass: (done, total) => {
+              const text = `Snapping track to roads · pass ${done}/${total}`;
+              if (total > 1) {
+                if (startNavigation) $("#navDistance").textContent = text;
+                else $("#mapstatus").textContent = `· ${text.toUpperCase()}`;
+              }
+            },
+          },
+        );
+      } else data = await requestRoute(stops);
     } catch (err) {
+      if (serial !== routeBuildSerial) return; // a newer build took over
       data = startNavigation ? savedRouteFor(stops, err) : null;
       if (data) notify("Offline · using your saved route");
       else if (hasImportedGpxTrack()) {

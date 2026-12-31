@@ -1886,3 +1886,127 @@ test("sampleGpxPoints: points sit close together on turns, far apart on straight
   const onStraights = s.length - inBends.length;
   assert.ok(onStraights <= 18, `${onStraights} points on straights`);
 });
+
+// ---- Paced road snapping of an imported track -----------------------------------
+import {
+  chunkTrack as chunkPasses,
+  routeTrackPasses,
+  trackRoutePoints,
+} from "../js/nav-core.js";
+
+const passPts = (n) =>
+  Array.from({ length: n }, (_, i) => ({ lat: 62, lon: 25 + i * 1e-3 }));
+const passRouter = (pts) => ({
+  features: [
+    {
+      properties: {
+        summary: { distance: 0.1 * (pts.length - 1), duration: 5 },
+        segments: [
+          {
+            steps: [
+              { type: 11, way_points: [0, pts.length - 1], distance: 1 },
+              { type: 10, way_points: [pts.length - 1, pts.length - 1] },
+            ],
+          },
+        ],
+      },
+      geometry: {
+        type: "LineString",
+        coordinates: pts.map((p) => [p.lon, p.lat]),
+      },
+    },
+  ],
+});
+
+test("three passes of 50 points cover 148 points", () => {
+  assert.equal(trackRoutePoints(), 148);
+  const pieces = chunkPasses(passPts(148), 50);
+  assert.deepEqual(
+    pieces.map((p) => p.length),
+    [50, 50, 50],
+  );
+});
+
+test("routeTrackPasses: one request per pass, paused in between, one route out", async () => {
+  const log = [];
+  const route = await routeTrackPasses(
+    passPts(148),
+    async (p) => (log.push(["req", p.length]), passRouter(p)),
+    { gapMs: 12000, wait: async (ms) => log.push(["wait", ms]) },
+  );
+  assert.deepEqual(log, [
+    ["req", 50],
+    ["wait", 12000],
+    ["req", 50],
+    ["wait", 12000],
+    ["req", 50],
+  ]);
+  const f = route.features[0];
+  assert.equal(f.geometry.coordinates.length, 148);
+  const steps = f.properties.segments[0].steps;
+  assert.ok(steps.every((s) => s.way_points[1] < 148));
+});
+
+test("routeTrackPasses: a short track is a single pass without pause", async () => {
+  const log = [];
+  await routeTrackPasses(
+    passPts(30),
+    async (p) => (log.push("req"), passRouter(p)),
+    {
+      wait: async () => log.push("wait"),
+    },
+  );
+  assert.deepEqual(log, ["req"]);
+});
+
+test("routeTrackPasses: finished passes are reused and need no pause", async () => {
+  const cache = new Map();
+  let calls = 0;
+  const req = async (p) => (calls++, passRouter(p));
+  const opts = { cache, wait: async () => {} };
+  await routeTrackPasses(passPts(148), req, opts);
+  await routeTrackPasses(passPts(148), req, {
+    cache,
+    wait: async () => assert.fail("no pause for cached passes"),
+  });
+  assert.equal(calls, 3);
+});
+
+test("routeTrackPasses: a busy router is waited out once, other errors stop", async () => {
+  let n = 0;
+  const waits = [];
+  const route = await routeTrackPasses(
+    passPts(40),
+    async (p) => {
+      if (n++ === 0) throw Error("Routing request failed (HTTP 429).");
+      return passRouter(p);
+    },
+    { wait: async (ms) => waits.push(ms) },
+  );
+  assert.ok(route.features);
+  assert.deepEqual(waits, [20000]);
+  await assert.rejects(
+    routeTrackPasses(passPts(40), async () => {
+      throw Error("Could not find routable point");
+    }),
+    /routable/,
+  );
+});
+
+test("routeTrackPasses: stops when a newer build took over", async () => {
+  let calls = 0,
+    stale = false;
+  await assert.rejects(
+    routeTrackPasses(
+      passPts(148),
+      async (p) => {
+        calls++;
+        stale = true;
+        return passRouter(p);
+      },
+      { isStale: () => stale, wait: async () => {} },
+    ),
+    /Superseded/,
+  );
+  assert.equal(calls, 1);
+});

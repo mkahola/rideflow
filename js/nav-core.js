@@ -1844,3 +1844,113 @@ export function limitSignSrc(limit) {
   const n = Number(limit);
   return LIMIT_SIGNS.includes(n) ? `./assets/speed-limit/${n}.svg` : null;
 }
+
+// ---- Snapping an imported GPX track to roads, in a few paced passes ----------
+// The router takes 50 waypoints per request. The track is reduced to
+// passes x 50 - (passes - 1) points (sharing the points where the passes meet),
+// each pass is one request, and there is a pause between the passes so the
+// router's per-minute limit is never in danger.
+
+export const TRACK_PASSES = 3;
+export const TRACK_PASS_POINTS = 50;
+export const TRACK_PASS_GAP_MS = 12000;
+export const trackRoutePoints = (passes = TRACK_PASSES) =>
+  passes * (TRACK_PASS_POINTS - 1) + 1;
+
+// Pieces of at most `size` points; each piece starts at the last point of the
+// one before.
+export function chunkTrack(points, size = TRACK_PASS_POINTS) {
+  const out = [];
+  for (let i = 0; i < points.length - 1; i += size - 1)
+    out.push(points.slice(i, Math.min(points.length, i + size)));
+  return out;
+}
+
+// One GeoJSON route out of several that follow each other.
+export function joinRoutes(routes) {
+  const coordinates = [],
+    steps = [];
+  let distance = 0,
+    duration = 0;
+  for (const r of routes) {
+    const f = r.features[0],
+      offset = coordinates.length ? coordinates.length - 1 : 0,
+      line = f.geometry.coordinates;
+    coordinates.push(...(coordinates.length ? line.slice(1) : line));
+    distance += f.properties.summary.distance;
+    duration += f.properties.summary.duration;
+    for (const seg of f.properties.segments || [])
+      for (const s of seg.steps || [])
+        steps.push({
+          ...s,
+          way_points: Array.isArray(s.way_points)
+            ? s.way_points.map((w) => w + offset)
+            : s.way_points,
+        });
+  }
+  return {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: {
+          summary: { distance, duration },
+          segments: [{ distance: distance * 1000, duration, steps }],
+        },
+        geometry: { type: "LineString", coordinates },
+      },
+    ],
+  };
+}
+
+// Routes `points` (already reduced) through `request(piece)` one pass at a
+// time with `gapMs` between the passes that really call the router (answers
+// found in `cache` cost nothing and need no pause). A busy router (429 / 5xx)
+// is waited out once per pass. `onPass(done, total)` is told before each pass;
+// `isStale()` stops the work when a newer build has taken over.
+export async function routeTrackPasses(
+  points,
+  request,
+  {
+    size = TRACK_PASS_POINTS,
+    gapMs = TRACK_PASS_GAP_MS,
+    cache,
+    keyOf = (piece) => piece.map((p) => `${p.lon},${p.lat}`).join(";"),
+    onPass,
+    isStale,
+    wait,
+  } = {},
+) {
+  const sleep = wait || ((ms) => new Promise((r) => setTimeout(r, ms))),
+    pieces = chunkTrack(points, size),
+    routes = [];
+  let called = false;
+  for (let i = 0; i < pieces.length; i++) {
+    if (isStale?.()) throw Error("Superseded");
+    onPass?.(i + 1, pieces.length);
+    const key = cache ? keyOf(pieces[i]) : null;
+    if (key && cache.has(key)) {
+      routes.push(cache.get(key));
+      continue;
+    }
+    if (called) await sleep(gapMs);
+    if (isStale?.()) throw Error("Superseded");
+    let route;
+    try {
+      route = await request(pieces[i]);
+    } catch (e) {
+      if (e instanceof TypeError || !/429|rate|quota|HTTP 5/i.test(e?.message))
+        throw e;
+      await sleep(Math.max(gapMs, 20000)); // let the minute pass, then once more
+      if (isStale?.()) throw Error("Superseded");
+      route = await request(pieces[i]);
+    }
+    called = true;
+    if (key) {
+      cache.set(key, route);
+      while (cache.size > 12) cache.delete(cache.keys().next().value);
+    }
+    routes.push(route);
+  }
+  return routes.length === 1 ? routes[0] : joinRoutes(routes);
+}
