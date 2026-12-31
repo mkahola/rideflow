@@ -102,6 +102,12 @@ function fakeGl() {
     setStyle(url) {
       this.styles.push(url);
     }
+    setTerrain(t) {
+      this.terrain = t;
+    }
+    getTerrain() {
+      return this.terrain;
+    }
     jumpTo(o) {
       this.jumps.push(o);
       if (o.zoom !== undefined) this.zoom = o.zoom;
@@ -127,7 +133,7 @@ function fakeGl() {
       this.lngLat = null;
     }
     setLngLat(v) {
-      this.lngLat = v;
+      this.lngLat = Array.isArray(v) ? v : [v.lng, v.lat];
       return this;
     }
     getLngLat() {
@@ -668,4 +674,38 @@ test("standing still: no animation frames, a touch or a mode change wakes the lo
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
+});
+
+test("3D markers are clamped to the terrain and put back on it when elevation tiles arrive", async () => {
+  const t = setup();
+  const ml = await ready(t);
+  assert.equal(ml.terrain.source, "rf-dem", "elevation tiles are added");
+  assert.equal(ml.sources["rf-dem"].type, "raster-dem");
+  assert.match(ml.sources["rf-dem"].url, /terrain-rgb-v2\/tiles\.json\?key=/);
+
+  t.setRider({ lat: 60.21, lng: 24.71, dir: 0 });
+  tick(1);
+  const arrow = ml.markers.find((m) => m.opts.element.className === "rider3d");
+  let projected = 0;
+  const set = arrow.setLngLat.bind(arrow);
+  arrow.setLngLat = (v) => (projected++, set(v));
+  ml.emit("sourcedata", { sourceId: "other", tile: {} });
+  ml.emit("sourcedata", { sourceId: "rf-dem", tile: {} });
+  ml.emit("sourcedata", { sourceId: "rf-dem", tile: {} }); // coalesced
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(projected, 1, "projected once, at the same place");
+  assert.deepEqual(arrow.lngLat, [24.71, 60.21]);
+});
+
+test("a style that brings its own terrain keeps it", async () => {
+  const t = setup();
+  const p = t.view.enable();
+  await Promise.resolve();
+  await Promise.resolve();
+  const ml = t.gl.maps.at(-1);
+  ml.terrain = { source: "style-dem", exaggeration: 1.5 };
+  ml.emit("style.load");
+  await p;
+  assert.deepEqual(ml.terrain, { source: "style-dem", exaggeration: 1.5 });
+  assert.equal(ml.sources["rf-dem"], undefined);
 });

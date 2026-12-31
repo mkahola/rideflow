@@ -14,6 +14,7 @@ import {
   MAPTILER_ATTRIBUTION,
   MAPTILER_KEY,
   maptiler3DStyleUrl,
+  maptilerTerrainUrl,
 } from "./config.js";
 
 export const MAPLIBRE_VERSION = "4.7.1";
@@ -165,6 +166,8 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     riders = [],
     riderPins = [],
     riderMarker = null,
+    demSource = "",
+    reclampTimer = 0,
     popup = null,
     resizeObserver = null,
     onReady = null,
@@ -191,6 +194,9 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     cancelAnimationFrame(frame);
     clearTimeout(timer);
     frame = timer = 0;
+    clearTimeout(reclampTimer);
+    reclampTimer = 0;
+    demSource = "";
     map.off?.(WAKE_EVENTS, wake);
     clearMarkers();
     resizeObserver?.disconnect();
@@ -268,6 +274,17 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       fadeDuration: 0,
     });
     ml.on("style.load", onStyleLoad);
+    // Elevation tiles arriving after the camera stopped change where the
+    // ground is: markers are put on it again then.
+    ml.on("sourcedata", (e) => {
+      if (
+        demSource &&
+        e?.sourceId === demSource &&
+        (e.tile || e.isSourceLoaded)
+      )
+        scheduleReclamp();
+    });
+    ml.on("idle", () => demSource && scheduleReclamp());
     ml.on("error", onError);
     ml.on("click", onMapClick);
     gestureOff = bindGestures();
@@ -285,8 +302,71 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     );
   }
 
+  // The ground under the markers. MapLibre puts markers (rider arrow, pins,
+  // cameras) on the terrain when there is one, so on a hilly road they stay
+  // on the road line instead of floating off it as the view is tilted. Styles
+  // that come with terrain keep theirs; otherwise elevation tiles are added.
+  function ensureTerrain() {
+    demSource = "";
+    if (!ml?.setTerrain) return;
+    try {
+      const own = ml.getTerrain?.();
+      if (own?.source) {
+        demSource = own.source;
+        return;
+      }
+      const sources = ml.getStyle?.()?.sources || {};
+      let id = Object.keys(sources).find(
+        (k) => sources[k].type === "raster-dem",
+      );
+      if (!id) {
+        const key = (() => {
+          try {
+            return new URL(usingStyle).searchParams.get("key") || MAPTILER_KEY;
+          } catch {
+            return MAPTILER_KEY;
+          }
+        })();
+        if (!key) return;
+        id = "rf-dem";
+        if (!ml.getSource(id))
+          ml.addSource(id, {
+            type: "raster-dem",
+            url: maptilerTerrainUrl(key),
+            tileSize: 256,
+          });
+      }
+      ml.setTerrain({ source: id, exaggeration: 1 });
+      demSource = id;
+    } catch {
+      demSource = ""; // flat map: the markers stay where they were
+    }
+  }
+  function allMarkers() {
+    return [
+      riderMarker,
+      ...stopMarkers,
+      ...camMarkers,
+      ...stationMarkers,
+      ...trafficMarkers,
+      ...riderPins,
+    ].filter(Boolean);
+  }
+  function reclamp() {
+    reclampTimer = 0;
+    if (!ml) return;
+    for (const m of allMarkers()) m.setLngLat(m.getLngLat()); // projects again
+    wake();
+  }
+  function scheduleReclamp() {
+    if (reclampTimer) return;
+    reclampTimer = setTimeout(reclamp, 120);
+    reclampTimer?.unref?.(); // (tests)
+  }
+
   function onStyleLoad() {
     clearTimeout(failTimer);
+    ensureTerrain();
     installLayers();
     if (!ready) {
       ready = true;

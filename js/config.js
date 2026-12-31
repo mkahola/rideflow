@@ -25,6 +25,10 @@ export const maptilerStyleUrl = (night = false, key = MAPTILER_KEY) =>
   `https://api.maptiler.com/maps/${night ? MAPTILER_MAP_DARK : MAPTILER_MAP}/style.json?key=${encodeURIComponent(key)}`;
 export const maptiler3DStyleUrl = (night = false, key = MAPTILER_KEY) =>
   `https://api.maptiler.com/maps/${night ? MAPTILER_MAP_3D_DARK : MAPTILER_MAP_3D}/style.json?key=${encodeURIComponent(key)}`;
+// Elevation tiles (Mapbox-style RGB) for clamping the 3D view's markers to the
+// ground when the map style brings no terrain of its own.
+export const maptilerTerrainUrl = (key = MAPTILER_KEY) =>
+  `https://api.maptiler.com/tiles/terrain-rgb-v2/tiles.json?key=${encodeURIComponent(key)}`;
 export const BASE_MAPS = {
   street: MAPTILER_KEY
     ? {
