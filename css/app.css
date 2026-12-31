@@ -3454,3 +3454,42 @@ body.roadbook-on .compassbtn {
 body.navigation-active #locBtn {
   display: none;
 }
+
+/* Converting an imported GPX track: one bar for the paced router passes. */
+.trackprogress {
+  position: absolute;
+  z-index: 470;
+  top: 64px;
+  left: 68px;
+  right: 110px;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 7px 12px 9px;
+  border-radius: 12px;
+  background: #17201bee;
+  color: #f6f8f3;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px #10161055;
+}
+.trackprogress[hidden] {
+  display: none;
+}
+.trackprogress-bar {
+  margin-top: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: #ffffff26;
+  overflow: hidden;
+}
+.trackprogress-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 3px;
+  background: #3aa0ff;
+  transition-property: width;
+  transition-timing-function: linear;
+}

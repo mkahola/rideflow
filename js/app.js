@@ -18,6 +18,7 @@ import {
   offsetCoordinate,
   routeStopsForReroute,
   routeTrackPasses,
+  TRACK_PASS_GAP_MS,
   sampleGpxPoints,
   trackRoutePoints,
   tidyGpxSteps,
@@ -1817,6 +1818,37 @@ function applyRoute(data, { fit = true } = {}) {
     `· ${stops.length} STOPS · ${dist.toFixed(0)} KM`;
   if (typeof offlineButtons === "function") offlineButtons();
 }
+// A bar for the paced passes of an imported track. Each pass takes the pause
+// before it plus a request, so the bar creeps towards the end of the pass.
+let trackProgressTimer = 0;
+function showTrackProgress(done, total) {
+  clearTimeout(trackProgressTimer);
+  const box = $("#trackProgress"),
+    fill = $("#trackProgressFill"),
+    from = ((done - 1) / total) * 100,
+    to = (done / total) * 100,
+    ms = (done > 1 ? TRACK_PASS_GAP_MS : 0) + 4000;
+  box.hidden = false;
+  box.setAttribute("aria-valuenow", String(Math.round(from)));
+  $("#trackProgressText").textContent =
+    total > 1 ? `Snapping to roads · ${done}/${total}` : "Snapping to roads";
+  fill.style.transitionDuration = "0ms";
+  fill.style.width = `${from}%`;
+  void fill.offsetWidth; // restart the transition from here
+  fill.style.transitionDuration = `${ms}ms`;
+  fill.style.width = `${Math.max(from, to - 2)}%`;
+}
+function finishTrackProgress() {
+  const fill = $("#trackProgressFill");
+  $("#trackProgress").setAttribute("aria-valuenow", "100");
+  fill.style.transitionDuration = "250ms";
+  fill.style.width = "100%";
+  trackProgressTimer = setTimeout(hideTrackProgress, 500);
+}
+function hideTrackProgress() {
+  clearTimeout(trackProgressTimer);
+  $("#trackProgress").hidden = true;
+}
 const trackPassCache = new Map(); // finished passes of an imported track
 async function buildRoute({
   startNavigation = false,
@@ -1824,6 +1856,7 @@ async function buildRoute({
   serial = ++routeBuildSerial,
 } = {}) {
   clearRoute(startNavigation);
+  hideTrackProgress();
   if (stops.length < 2 && !hasImportedGpxTrack()) {
     $("#navigateBtn").disabled = !canNavigate();
     if (startNavigation) {
@@ -1886,18 +1919,14 @@ async function buildRoute({
               `${speech.lang}|${avoidFeatures(routeOptions).join(",")}|` +
               piece.map((p) => `${p.lon},${p.lat}`).join(";"),
             isStale: () => serial !== routeBuildSerial,
-            onPass: (done, total) => {
-              const text = `Snapping track to roads · pass ${done}/${total}`;
-              if (total > 1) {
-                if (startNavigation) $("#navDistance").textContent = text;
-                else $("#mapstatus").textContent = `· ${text.toUpperCase()}`;
-              }
-            },
+            onPass: showTrackProgress,
           },
         );
+        finishTrackProgress();
       } else data = await requestRoute(stops);
     } catch (err) {
       if (serial !== routeBuildSerial) return; // a newer build took over
+      hideTrackProgress();
       data = startNavigation ? savedRouteFor(stops, err) : null;
       if (data) notify("Offline · using your saved route");
       else if (hasImportedGpxTrack()) {
