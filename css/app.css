@@ -989,14 +989,14 @@ body.navigation-active .maplabel {
   border: 0;
 }
 .location-arrow {
-  width: 44px;
-  height: 44px;
+  width: 54px;
+  height: 54px;
   transform-origin: 50% 50%;
-  filter: drop-shadow(0 2px 3px #10243b88);
+  filter: drop-shadow(0 3px 4px #10243b88);
 }
 .location-arrow svg {
-  width: 44px;
-  height: 44px;
+  width: 54px;
+  height: 54px;
   display: block;
 }
 @media (max-width: 800px) {

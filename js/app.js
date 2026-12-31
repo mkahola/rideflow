@@ -144,6 +144,7 @@ let stops = [
   routeLayer = null,
   routeCoreLayer = null,
   gpxTraceLayer = null,
+  gpxTraceHidden = false,
   routeHitLayer = null,
   routeDragCleanup = null,
   markers = [],
@@ -1497,6 +1498,7 @@ function parseGPX(txt, fileName = "") {
     })),
   ];
   draw(false);
+  gpxTraceHidden = false;
   syncGpxTrace();
   // Show the whole track right away.
   map.fitBounds(L.latLngBounds(sampled.map((p) => [p.lat, p.lon])).pad(0.18), {
@@ -1619,7 +1621,7 @@ async function requestRoute(stopList) {
 // The imported GPX trace stays on the map under the route, narrower and
 // brighter, so a route that strays from the recording is easy to spot.
 function syncGpxTrace() {
-  const pts = hasImportedGpxTrack() ? gpxTrackPoints : null;
+  const pts = hasImportedGpxTrack() && !gpxTraceHidden ? gpxTrackPoints : null;
   if (gpxTraceLayer && gpxTraceLayer.tracePoints === pts) {
     gpxTraceLayer.bringToBack();
     return;
@@ -1629,13 +1631,12 @@ function syncGpxTrace() {
     gpxTraceLayer = null;
   }
   if (!pts) return;
-  const step = Math.max(1, Math.ceil(pts.length / 3000)),
-    line = pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
+  // Every point of the recording, unreduced.
   gpxTraceLayer = L.polyline(
-    line.map((p) => [p.lat, p.lon]),
+    pts.map((p) => [p.lat, p.lon]),
     {
       color: "#3aa0ff",
-      weight: 4,
+      weight: 3,
       opacity: 1,
       lineCap: "round",
       lineJoin: "round",
@@ -2076,6 +2077,7 @@ async function loadSavedRoute() {
     notify("Offline · switched to the saved topographic map");
   }
   draw(false);
+  gpxTraceHidden = false;
   applyRoute(savedRoute.routeData, { fit: true });
   speedLimits = savedRoute.speedLimits ?? null;
   setCameras(savedRoute.cameras ?? null);
@@ -3948,6 +3950,11 @@ async function rerouteFrom(lat, lon) {
 }
 function stopNavigation(showToast = true, keepFullscreen = false) {
   const finishedRide = arrived;
+  // Navigation over: the imported trace has done its job and leaves the map.
+  if (navActive || navStarting) {
+    gpxTraceHidden = true;
+    syncGpxTrace();
+  }
   navActive = false;
   rebuildRoadbook();
   lockRotation(false);
