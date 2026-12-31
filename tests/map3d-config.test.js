@@ -142,43 +142,42 @@ test("the service worker caches MapTiler raster tiles but not styles or vector t
   assert.ok(!re.test("/fonts/Noto%20Sans%20Regular/0-255.pbf"));
 });
 
-test("MapLibre 6 is an ES module loaded from unpkg, and the CSP lets it run", () => {
-  assert.match(MAPLIBRE_VERSION, /^6\./);
-  assert.ok(MAPLIBRE_JS.endsWith("/dist/maplibre-gl.mjs"));
+test("MapLibre 5 is a script-tag build from unpkg, and the CSP lets it run", () => {
+  assert.match(MAPLIBRE_VERSION, /^5\./);
+  assert.ok(MAPLIBRE_JS.endsWith("/dist/maplibre-gl.js"));
   const csp = read("rideflow.html");
   assert.match(csp, /script-src 'self' https:\/\/unpkg\.com/);
-  assert.match(
-    csp,
-    /worker-src 'self' blob:/,
-    "its worker runs from a Blob URL",
-  );
+  assert.match(csp, /worker-src 'self' blob:/);
   assert.match(csp, /img-src [^;]*blob:/);
   assert.match(csp, /connect-src [^;]*https:\/\/unpkg\.com/);
 });
 
-test("loadMapLibre imports the module once, retries after a failure", async () => {
+test("loadMapLibre loads the script once, retries after a failure", async () => {
   const added = [];
   globalThis.document = {
     createElement: () => ({}),
     head: { appendChild: (e) => added.push(e) },
   };
-  const urls = [];
+  const srcs = [];
   await assert.rejects(
-    loadMapLibre(async (u) => (urls.push(u), Promise.reject(Error("offline")))),
+    loadMapLibre(
+      null,
+      async (u) => (srcs.push(u), Promise.reject(Error("offline"))),
+    ),
     /offline/,
   );
   await assert.rejects(
-    loadMapLibre(async () => ({})),
+    loadMapLibre(null, async () => ({})),
     /did not initialise/,
   );
   const lib = { Map: class {} };
-  assert.equal(await loadMapLibre(async (u) => (urls.push(u), lib)), lib);
+  assert.equal(await loadMapLibre(null, async (u) => (srcs.push(u), lib)), lib);
   assert.equal(
-    await loadMapLibre(async () => assert.fail("cached")),
+    await loadMapLibre(null, async () => assert.fail("cached")),
     lib,
     "a second call reuses the loaded library",
   );
-  assert.equal(urls[0], MAPLIBRE_JS);
+  assert.equal(srcs[0], MAPLIBRE_JS);
   assert.ok(
     added.every((e) => e.rel === "stylesheet" && e.href === MAPLIBRE_CSS),
   );

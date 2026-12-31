@@ -17,9 +17,10 @@ import {
   maptilerTerrainUrl,
 } from "./config.js";
 
-export const MAPLIBRE_VERSION = "6.23.1";
-// MapLibre 6 ships as an ES module only (no script-tag build any more).
-export const MAPLIBRE_JS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.mjs`;
+export const MAPLIBRE_VERSION = "5.24.0";
+// MapLibre 5 still has a script-tag build (dist/maplibre-gl.js); MapLibre 6
+// ships only as an ES module (dist/maplibre-gl.mjs). The loader handles both.
+export const MAPLIBRE_JS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.js`;
 export const MAPLIBRE_CSS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.css`;
 // MapTiler Topo when a key is set in config.js, OpenFreeMap otherwise.
 export const STYLE_DAY = MAPTILER_KEY
@@ -102,14 +103,31 @@ function addStylesheet(href) {
   Object.assign(el, { rel: "stylesheet", href });
   document.head.appendChild(el);
 }
+function addScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    Object.assign(script, { src, async: true });
+    script.onload = () => resolve(globalThis.maplibregl);
+    script.onerror = () => {
+      script.remove?.();
+      reject(Error("MapLibre could not be loaded"));
+    };
+    document.head.appendChild(script);
+  });
+}
 // Loads MapLibre GL JS (and its stylesheet) once; resolves to the library.
-// `importer` is only replaced by tests.
-export function loadMapLibre(importer = (url) => import(url)) {
+// `importer` / `scripter` are only replaced by tests.
+export function loadMapLibre(
+  importer = (url) => import(url),
+  scripter = addScript,
+) {
   if (globalThis.maplibregl) return Promise.resolve(globalThis.maplibregl);
   if (loading) return loading;
   loading = (async () => {
     addStylesheet(MAPLIBRE_CSS);
-    const lib = await importer(MAPLIBRE_JS);
+    const lib = MAPLIBRE_JS.endsWith(".mjs")
+      ? await importer(MAPLIBRE_JS)
+      : await scripter(MAPLIBRE_JS);
     if (!lib?.Map) throw Error("MapLibre did not initialise");
     return lib;
   })().catch((e) => {
