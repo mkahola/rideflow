@@ -17,8 +17,9 @@ import {
   maptilerTerrainUrl,
 } from "./config.js";
 
-export const MAPLIBRE_VERSION = "4.7.1";
-export const MAPLIBRE_JS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.js`;
+export const MAPLIBRE_VERSION = "6.23.1";
+// MapLibre 6 ships as an ES module only (no script-tag build any more).
+export const MAPLIBRE_JS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.mjs`;
 export const MAPLIBRE_CSS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.css`;
 // MapTiler Topo when a key is set in config.js, OpenFreeMap otherwise.
 export const STYLE_DAY = MAPTILER_KEY
@@ -96,28 +97,22 @@ export function buildingLayer(style, night = false) {
 }
 
 let loading = null;
-function addOnce(tag, attrs) {
-  const el = document.createElement(tag);
-  Object.assign(el, attrs);
+function addStylesheet(href) {
+  const el = document.createElement("link");
+  Object.assign(el, { rel: "stylesheet", href });
   document.head.appendChild(el);
-  return el;
 }
 // Loads MapLibre GL JS (and its stylesheet) once; resolves to the library.
-export function loadMapLibre() {
-  if (window.maplibregl) return Promise.resolve(window.maplibregl);
+// `importer` is only replaced by tests.
+export function loadMapLibre(importer = (url) => import(url)) {
+  if (globalThis.maplibregl) return Promise.resolve(globalThis.maplibregl);
   if (loading) return loading;
-  loading = new Promise((resolve, reject) => {
-    addOnce("link", { rel: "stylesheet", href: MAPLIBRE_CSS });
-    const script = addOnce("script", { src: MAPLIBRE_JS, async: true });
-    script.onload = () =>
-      window.maplibregl
-        ? resolve(window.maplibregl)
-        : reject(Error("MapLibre did not initialise"));
-    script.onerror = () => {
-      script.remove();
-      reject(Error("MapLibre could not be loaded"));
-    };
-  }).catch((e) => {
+  loading = (async () => {
+    addStylesheet(MAPLIBRE_CSS);
+    const lib = await importer(MAPLIBRE_JS);
+    if (!lib?.Map) throw Error("MapLibre did not initialise");
+    return lib;
+  })().catch((e) => {
     loading = null; // allow a retry when back online
     throw e;
   });
