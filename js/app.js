@@ -19,7 +19,6 @@ import {
   routeStopsForReroute,
   routeTrackPasses,
   TRACK_PASS_GAP_MS,
-  sampleGpxPoints,
   trackRoutePoints,
   tidyGpxSteps,
   snapToRoute,
@@ -84,6 +83,7 @@ import {
   TURN_ZOOM_DELTA,
 } from "./config.js";
 import { $, esc, notify } from "./dom.js";
+import { readGpxOffThread, reduceTrackOffThread } from "./gpx-client.js";
 import { createZoomMemory } from "./zoom.js";
 import {
   dropIndex,
@@ -1435,47 +1435,22 @@ const hasImportedGpxTrack = () =>
 // recorded; that route is marked `track`.
 const isTrackOnlyRoute = () =>
   Boolean(routeData?.features?.[0]?.properties?.track);
-function parseGPX(txt, fileName = "") {
+async function importGpx(txt, fileName = "") {
   if (editingLocked())
     throw Error("End navigation before importing a GPX file.");
-  let xml = new DOMParser().parseFromString(txt, "application/xml");
-  if (xml.querySelector("parsererror"))
-    throw Error("This GPX file could not be read.");
-  const readPoints = (sel) =>
-    [...xml.querySelectorAll(sel)]
-      .map((p) => ({
-        lat: +p.getAttribute("lat"),
-        lon: +p.getAttribute("lon"),
-        name: p.querySelector("name")?.textContent?.trim() || "",
-      }))
-      .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
-  // The path is the track (or route); stand-alone waypoints only lend their
-  // names to the path points they sit on.
-  let pts = readPoints("trkpt");
-  if (pts.length < 2) pts = readPoints("rtept");
-  const waypoints = readPoints("wpt");
-  if (pts.length < 2) pts = waypoints;
-  else
-    for (const w of waypoints) {
-      let best = null,
-        bestD = 60;
-      for (const p of pts) {
-        const d = haversine([w.lon, w.lat], [p.lon, p.lat]);
-        if (d < bestD) ((bestD = d), (best = p));
-      }
-      if (best && !best.name) best.name = w.name;
-    }
-  if (pts.length < 2)
-    throw Error("GPX needs at least two track or route points.");
-  const title =
-    xml
-      .querySelector("trk > name, rte > name, metadata > name")
-      ?.textContent?.trim() ||
-    fileName.replace(/\.gpx$/i, "") ||
-    "GPX track";
+  $("#mapstatus").textContent = "· READING GPX…";
+  // Reading and reducing a big recording happens in a worker.
+  let title, pts, sampled;
+  try {
+    ({ title, points: pts, sampled } = await readGpxOffThread(txt, fileName));
+  } finally {
+    if ($("#mapstatus").textContent === "· READING GPX…")
+      $("#mapstatus").textContent = "";
+  }
+  if (editingLocked())
+    throw Error("End navigation before importing a GPX file.");
   gpxLabel = title;
   gpxTrackPoints = pts;
-  const sampled = sampleGpxPoints(pts);
   // The route starts where the track starts, so it can be calculated (and
   // shown with distance, time and directions) without waiting for GPS.
   const [first, ...rest] = sampled;
@@ -1573,7 +1548,7 @@ $("#gpxFile").onchange = async (e) => {
   let f = e.target.files[0];
   if (!f) return;
   try {
-    parseGPX(await f.text(), f.name);
+    await importGpx(await f.text(), f.name);
   } catch (err) {
     notify(err.message);
   }
@@ -1911,7 +1886,7 @@ async function buildRoute({
         // each), so a long track follows the recording closely without
         // running into the router's per-minute limit.
         data = await routeTrackPasses(
-          sampleGpxPoints(gpxTrackPoints, trackRoutePoints()),
+          await reduceTrackOffThread(gpxTrackPoints, trackRoutePoints()),
           requestRoute,
           {
             cache: trackPassCache,
