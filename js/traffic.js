@@ -33,6 +33,14 @@ const LABEL = {
 };
 const SYMBOL = { accident: "!", closure: "✕", hazard: "▲", disruption: "◆" };
 
+// The dot colours of the map pins (also in the stylesheet, for the 3D view).
+const TRAFFIC_COLOR = {
+  accident: "#d7263d",
+  closure: "#7a1020",
+  hazard: "#f08a00",
+  disruption: "#6b7280",
+};
+
 const lang2 = (lang) => (String(lang).startsWith("fi") ? "fi" : "en");
 export const trafficLabel = (kind, lang) =>
   LABEL[lang2(lang)][kind] || LABEL[lang2(lang)].disruption;
@@ -137,6 +145,7 @@ export function createTrafficMessages({
   getLang,
   onItems,
   notify,
+  iconMarker,
 }) {
   let items = [],
     layer = null,
@@ -172,15 +181,11 @@ export function createTrafficMessages({
     );
     layer = L.layerGroup(
       shown.map((i) =>
-        L.marker([i.lat, i.lon], {
-          icon: L.divIcon({
-            className: "traffic-pin",
-            html: trafficPinHtml(i.kind),
-            iconSize: [28, 28],
-            iconAnchor: [14, 14],
-          }),
-          zIndexOffset: 250,
-          keyboard: false,
+        iconMarker([i.lat, i.lon], {
+          look: "dot",
+          size: 28,
+          color: TRAFFIC_COLOR[i.kind] || TRAFFIC_COLOR.disruption,
+          glyph: SYMBOL[i.kind] || SYMBOL.disruption,
         }).bindPopup(trafficPopupHtml(i, lang)),
       ),
     ).addTo(map);

@@ -83,6 +83,7 @@ import {
   TURN_ZOOM_DELTA,
 } from "./config.js";
 import { $, esc, notify } from "./dom.js";
+import { fixCanvasRotate, iconMarkerFactory } from "./canvas-icons.js";
 import { readGpxOffThread, reduceTrackOffThread } from "./gpx-client.js";
 import { createZoomMemory } from "./zoom.js";
 import {
@@ -149,6 +150,7 @@ let stops = [
   gpxTraceLayer = null,
   gpxTraceHidden = false,
   routeHitLayer = null,
+  hitRenderer = null,
   routeDragCleanup = null,
   markers = [],
   routeData = null,
@@ -233,7 +235,9 @@ const RIDER_SCREEN_Y = 0.75; // rider triangle sits 1/4 above the bottom edge
 function editingLocked() {
   return navActive || navStarting;
 }
+fixCanvasRotate(L); // before any canvas renderer is added to the rotating map
 const map = L.map("map", {
+  preferCanvas: true, // the route and the other lines share one canvas
   zoomControl: false,
   rotate: true,
   dragRotate: false,
@@ -242,6 +246,8 @@ const map = L.map("map", {
   fadeAnimation: false,
 }).setView([60.2055, 24.6559], 12);
 map.attributionControl?.setPrefix(false);
+// Fuel stations, cameras and traffic messages are drawn on a canvas of their own.
+const iconMarker = iconMarkerFactory(L, map);
 const compassButton = $("#compassBtn"),
   compassNeedle = $("#compassNeedle");
 function updateCompass() {
@@ -1624,6 +1630,13 @@ function syncGpxTrace() {
   gpxTraceLayer.tracePoints = pts;
   gpxTraceLayer.bringToBack();
 }
+// Above the icon canvas, which covers the whole map and would take the touches.
+function hitPane() {
+  const pane = map.getPane("hitPane");
+  if (pane) return "hitPane";
+  map.createPane("hitPane", map._rotatePane || undefined).style.zIndex = 460;
+  return "hitPane";
+}
 function removeRouteDrag() {
   if (routeDragCleanup) routeDragCleanup();
   if (routeHitLayer) {
@@ -1644,6 +1657,8 @@ function enableRouteDrag(f) {
       interactive: true,
       bubblingMouseEvents: false,
       className: "route-hit",
+      // The one line that needs a page element to take touches, so it stays SVG.
+      renderer: (hitRenderer ??= L.svg({ pane: hitPane(), padding: 0.1 })),
     },
   ).addTo(map);
   const el = routeHitLayer.getElement();
@@ -1722,8 +1737,10 @@ function enableRouteDrag(f) {
         handle.setLatLng(target);
       }
     };
-    const up = () => {
+    const up = (ev) => {
       finish();
+      // A tap, not a drag: whatever icon lies under the line gets it.
+      if (!moved) iconMarker.tap(ev.clientX, ev.clientY);
       if (!moved || editingLocked()) return;
       stops = insertStopAt(stops, at, {
         name: "Map waypoint",
@@ -1757,6 +1774,7 @@ function applyRoute(data, { fit = true } = {}) {
       opacity: 0.18,
       lineCap: "round",
       lineJoin: "round",
+      interactive: false,
     },
   }).addTo(map);
   routeCoreLayer = L.geoJSON(f, {
@@ -1766,6 +1784,7 @@ function applyRoute(data, { fit = true } = {}) {
       opacity: 0.98,
       lineCap: "round",
       lineJoin: "round",
+      interactive: false,
     },
   }).addTo(map);
   enableRouteDrag(f);
@@ -2767,8 +2786,8 @@ function showSpeedLimit(limit, finland = false) {
 }
 // ---- Speed cameras ----------------------------------------------------------
 // The Finnish speed camera road sign (assets/speed-camera.png).
-const CAMERA_SVG =
-  '<img src="./assets/speed-camera.png" width="30" height="30" alt="" draggable="false">';
+const CAMERA_IMG = "./assets/speed-camera.png";
+const CAMERA_SVG = `<img src="${CAMERA_IMG}" width="30" height="30" alt="" draggable="false">`; // the speed box and the 3D view
 function setCameras(list) {
   cameras = list;
   cameraLoad++;
@@ -2795,15 +2814,10 @@ function renderCameraIcons() {
   if (!list.length) return;
   cameraLayer = L.layerGroup(
     list.map((c) =>
-      L.marker([c.lat, c.lon], {
-        icon: L.divIcon({
-          className: "camera-pin",
-          html: CAMERA_SVG,
-          iconSize: [30, 30],
-          iconAnchor: [15, 15],
-        }),
-        zIndexOffset: 300,
-        keyboard: false,
+      iconMarker([c.lat, c.lon], {
+        look: "picture",
+        size: 30,
+        src: CAMERA_IMG,
       }).bindTooltip(
         c.limit ? `Speed camera · limit ${c.limit}` : "Speed camera",
       ),
@@ -2815,6 +2829,7 @@ const fuel = createFuelStations({
   map,
   view3d,
   isNavigating: () => navActive || navStarting,
+  iconMarker,
   navigateTo(f) {
     speech.intercom.unlock(); // a tap is needed before the browser plays any sound
     endRide(false);
@@ -3012,6 +3027,7 @@ let trafficPlaced = [],
   trafficFired = new Map();
 const traffic = createTrafficMessages({
   map,
+  iconMarker,
   view3d,
   getLang: () => speech.lang,
   notify: (m) => notify(m),

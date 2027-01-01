@@ -239,6 +239,17 @@ globalThis.L = {
   },
   divIcon: () => ({}),
   marker,
+  Canvas: { include() {} },
+  Renderer: { prototype: {} },
+  CircleMarker: {
+    extend: () =>
+      function (latlng) {
+        return marker(latlng);
+      },
+    prototype: {},
+  },
+  canvas: () => ({}),
+  svg: () => ({}),
   geoJSON: () => ({
     addTo: () => ({ getBounds: () => ({ pad: () => ({}) }) }),
     getBounds: () => ({ pad: () => ({}) }),

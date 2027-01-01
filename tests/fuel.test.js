@@ -10,6 +10,7 @@ const marker = () => {
   const m = { bindTooltip: () => m, on: () => m };
   return m;
 };
+const iconMarker = marker;
 globalThis.L = {
   divIcon: (o) => o,
   marker,
@@ -95,6 +96,7 @@ const make = (map, store, fetchBox) =>
       },
     },
     isNavigating: () => false,
+    iconMarker,
     navigateTo() {},
     store,
     fetchBox,

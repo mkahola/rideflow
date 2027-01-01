@@ -64,6 +64,7 @@ async function fetchFuelStations(box) {
 }
 
 // map: the Leaflet map, view3d: the 3D view (setStations),
+// iconMarker(latlng, options): a map icon drawn on canvas (canvas-icons.js),
 // isNavigating(): a ride is on, navigateTo(station): drop any ride and route
 // to the station from where the rider is.
 export function createFuelStations({
@@ -71,6 +72,7 @@ export function createFuelStations({
   view3d,
   isNavigating,
   navigateTo,
+  iconMarker,
   store = createFuelTileStore(),
   fetchBox = fetchFuelStations,
 }) {
@@ -120,15 +122,10 @@ export function createFuelStations({
     if (!shown.length) return;
     layer = L.layerGroup(
       shown.map((f) =>
-        L.marker([f.lat, f.lon], {
-          icon: L.divIcon({
-            className: "fuel-pin",
-            html: fuelHtml(f),
-            iconSize: [34, 34],
-            iconAnchor: [17, 17],
-          }),
-          zIndexOffset: 200,
-          keyboard: false,
+        iconMarker([f.lat, f.lon], {
+          look: "logo",
+          size: 34,
+          src: FUEL_LOGOS[f.brand] || FUEL_LOGOS.other,
         })
           .bindTooltip(fuelTitle(f))
           .on("click", () => ask(f)),
