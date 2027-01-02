@@ -17,7 +17,7 @@ import {
   maptilerTerrainUrl,
 } from "./config.js";
 
-export const MAPLIBRE_VERSION = "5.24.0";
+export const MAPLIBRE_VERSION = "5.24.2";
 // MapLibre 5 still has a script-tag build (dist/maplibre-gl.js); MapLibre 6
 // ships only as an ES module (dist/maplibre-gl.mjs). The loader handles both.
 export const MAPLIBRE_JS = `https://unpkg.com/maplibre-gl@${MAPLIBRE_VERSION}/dist/maplibre-gl.js`;
