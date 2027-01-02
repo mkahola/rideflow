@@ -142,6 +142,9 @@ function fakeGl() {
     setRotation(r) {
       this.rotation = r;
     }
+    setOpacity(a, b) {
+      this.opacity = [a, b];
+    }
     addTo(map) {
       this.map = map;
       map.markers.push(this);
@@ -708,4 +711,34 @@ test("a style that brings its own terrain keeps it", async () => {
   await p;
   assert.deepEqual(ml.terrain, { source: "style-dem", exaggeration: 1.5 });
   assert.equal(ml.sources["rf-dem"], undefined);
+});
+
+test("the GL map is built light for phones: capped pixel ratio, no antialiasing", async () => {
+  globalThis.devicePixelRatio = 2.5;
+  const t = setup();
+  const ml = await ready(t);
+  assert.equal(ml.opts.pixelRatio, 2);
+  assert.equal(ml.opts.canvasContextAttributes.antialias, false);
+  assert.equal(ml.opts.maxTileCacheZoomLevels, 2);
+  delete globalThis.devicePixelRatio;
+});
+
+test("a low-density screen keeps its own pixel ratio", async () => {
+  globalThis.devicePixelRatio = 1.5;
+  const t = setup();
+  const ml = await ready(t);
+  assert.equal(ml.opts.pixelRatio, 1.5);
+  delete globalThis.devicePixelRatio;
+});
+
+test("every marker stays fully opaque, also when MapLibre thinks terrain covers it", async () => {
+  const t = setup();
+  t.setRider({ lat: 60.1, lng: 24.9, dir: 0 });
+  t.view.setStops([{ lat: 60.1, lon: 24.9, number: 1 }]);
+  t.view.setStations([{ lat: 60.2, lon: 24.9, title: "x", html: "<i></i>" }]);
+  t.view.setCameras([{ lat: 60.3, lon: 24.9, title: "cam" }]);
+  const ml = await ready(t);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(ml.markers.length >= 3);
+  for (const m of ml.markers) assert.deepEqual(m.opacity, ["1", "1"]);
 });

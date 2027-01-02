@@ -34,6 +34,7 @@ export const ATTRIBUTION = MAPTILER_KEY
   : '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> ' +
     '© <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' +
     'Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+export const MAX_PIXEL_RATIO = 2;
 export const LOAD_TIMEOUT_MS = 15000;
 
 // Camera tilt in degrees: navigating, idle with the map turning, standing still.
@@ -225,6 +226,17 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
     host.hidden = true;
   }
 
+  // Markers stay fully opaque. MapLibre fades a marker it believes is behind
+  // terrain (to 20 %), and it finds that out by reading the terrain depth at
+  // the marker's screen position; with the canvas drawn at a lower pixel
+  // ratio than the screen's that reading lands in the wrong place and the
+  // rider arrow and icons come out see-through.
+  function newMarker(options) {
+    const m = new gl.Marker(options);
+    m.setOpacity?.("1", "1");
+    return m;
+  }
+
   function clearMarkers() {
     popup?.remove();
     popup = null;
@@ -285,6 +297,13 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       touchPitch: false,
       attributionControl: false,
       fadeDuration: 0,
+      // Phones run out of GPU memory first (a Nokia X30 has a 1080x2400
+      // screen and loses the WebGL context, taking Chrome down, when it does):
+      // draw at most twice the CSS size, without antialiasing, and keep fewer
+      // zoom levels of tiles.
+      pixelRatio: Math.min(globalThis.devicePixelRatio || 1, MAX_PIXEL_RATIO),
+      canvasContextAttributes: { antialias: false },
+      maxTileCacheZoomLevels: 2,
     });
     ml.on("style.load", onStyleLoad);
     // Elevation tiles arriving after the camera stopped change where the
@@ -663,7 +682,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       el.innerHTML =
         r.html ||
         '<div class="location-arrow"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 2 44 45 24 35 4 45Z" fill="#287be0" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M24 8 38 38 24 31Z" fill="#78b6ff"/></svg></div>';
-      riderMarker = new gl.Marker({
+      riderMarker = newMarker({
         element: el,
         pitchAlignment: "map",
         rotationAlignment: "map",
@@ -690,7 +709,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       el.innerHTML =
         s.flag || `<div class="numberpin"><i>${Number(s.number)}</i></div>`;
       if (s.flag) el.className = "pin3d flagpin";
-      const marker = new gl.Marker({
+      const marker = newMarker({
         element: el,
         anchor: s.flag ? "bottom-left" : "bottom",
         offset: s.flag ? [-8, 0] : [0, 0],
@@ -759,7 +778,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
         hooks.onStationClick?.(c.id);
       });
       stationMarkers.push(
-        new gl.Marker({
+        newMarker({
           element: el,
           pitchAlignment: "viewport",
           rotationAlignment: "viewport",
@@ -784,7 +803,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
         hooks.onTrafficClick?.(c.id);
       });
       trafficMarkers.push(
-        new gl.Marker({
+        newMarker({
           element: el,
           pitchAlignment: "viewport",
           rotationAlignment: "viewport",
@@ -805,7 +824,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       el.className = `group-pin cam3d${r.stale ? " stale" : ""}${r.talking ? " talking" : ""}`;
       el.innerHTML = r.html || "";
       riderPins.push(
-        new gl.Marker({
+        newMarker({
           element: el,
           pitchAlignment: "viewport",
           rotationAlignment: "viewport",
@@ -828,7 +847,7 @@ export function createView3D({ host, map, hooks, loader = loadMapLibre }) {
       el.innerHTML = hooks.cameraHtml || "";
       el.addEventListener("click", (ev) => ev.stopPropagation());
       camMarkers.push(
-        new gl.Marker({
+        newMarker({
           element: el,
           pitchAlignment: "viewport",
           rotationAlignment: "viewport",
